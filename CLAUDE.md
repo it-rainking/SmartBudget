@@ -48,6 +48,7 @@ tests/          vitest: investments, installments, duplicates, kakebo, pension, 
 - **Modali**: sempre `Modal` da `@/components/ui` (`dismissOnBackdrop={false}` nei form, `data-autofocus` per il focus iniziale).
 - **Grafici**: importare `Line`/`Bar`/`Doughnut` da `@/components/charts/LazyCharts`, mai da `react-chartjs-2`. Modali pesanti con `next/dynamic`.
 - **Input numerici**: sempre con `inputMode` (`decimal`/`numeric`). Font di sistema (`font-sans`), niente Google Fonts.
+- **Larghezza mobile**: `globals.css` blocca lo scroll orizzontale (`overflow-x: clip`, non `hidden`: romperebbe gli sticky), campi con `min-width: 0` e a 16px sotto `sm` (niente zoom iOS). Verifica: `npm run check:mobile` (Playwright + Supabase finto, `scripts/mobile-check/`).
 - **Mobile-first**: sotto `lg` header + barra in basso (`pb-tabbar`); mese selezionato in URL `?m=YYYY-MM` (`useSelectedMonth`); `?rapido=1` apre l'inserimento rapido.
 - **Notifiche**: computed (`useNotifications`, in-memory) + persistite (tabella `notifications`), unite e deduplicate in `NotificationBell`.
 
