@@ -25,6 +25,39 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* La pagina non può mai essere più larga dello schermo. Su iOS (Safari,
+   Firefox, web app: tutti WebKit) un solo elemento che sfora allarga la
+   pagina intera, header e barra in basso compresi, e obbliga a rimpicciolire.
+   `clip` e non `hidden`: non crea un contenitore di scroll, quindi le
+   intestazioni `sticky` (giorni in Transazioni) continuano a funzionare. */
+html,
+body {
+  overflow-x: clip;
+}
+
+/* I campi non devono imporre la propria larghezza intrinseca: in una riga
+   flex (`flex-1`) o in una colonna di griglia si restringono come il resto.
+   Nel layer base, così le utility (`w-28`, `min-w-*`) restano prioritarie. */
+@layer base {
+  input,
+  select,
+  textarea {
+    min-width: 0;
+    max-width: 100%;
+  }
+}
+
+/* iOS ingrandisce la pagina quando si tocca un campo con testo sotto i 16px
+   e non la rimpicciolisce più. Sotto `sm` i campi stanno a 16px (fuori dai
+   layer: vince su `text-sm`); da tablet in su torna la dimensione delle utility. */
+@media (max-width: 639.98px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+}
+
 /* Barra di navigazione in basso su mobile: lascia spazio sotto al contenuto
    (altezza barra + safe area di iOS). Su desktop la barra non c'è. */
 @utility pb-tabbar {

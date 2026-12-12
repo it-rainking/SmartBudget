@@ -44,6 +44,9 @@ const securityHeaders = [
 
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  // Cartella di build separata per il controllo layout mobile (scripts/mobile-check),
+  // che compila con un backend Supabase finto e non deve toccare .next
+  distDir: process.env.NEXT_DIST_DIR || '.next',
   env: {
     NEXT_PUBLIC_APP_VERSION: pkg.version,
     NEXT_PUBLIC_APP_REVISION: revisionDate(),
