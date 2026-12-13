@@ -138,3 +138,25 @@ export function dayBandIndexes(dates: string[]): number[] {
   })
   return bands
 }
+
+export interface PairComparison {
+  /** Elemento con l'importo più alto; null se gli importi coincidono (al centesimo). */
+  higher: 'a' | 'b' | null
+  /** Vero se le descrizioni differiscono (ignorando maiuscole e spazi). */
+  descriptionsDiffer: boolean
+}
+
+const compactText = (s: string | null | undefined) => (s ?? '').trim().replace(/\s+/g, ' ').toLowerCase()
+
+/** Differenze da evidenziare in una coppia di possibili doppioni. */
+export function comparePair(
+  a: { amount: number | string; description?: string | null },
+  b: { amount: number | string; description?: string | null }
+): PairComparison {
+  const ca = Math.round(Number(a.amount) * 100)
+  const cb = Math.round(Number(b.amount) * 100)
+  return {
+    higher: ca === cb ? null : ca > cb ? 'a' : 'b',
+    descriptionsDiffer: compactText(a.description) !== compactText(b.description),
+  }
+}

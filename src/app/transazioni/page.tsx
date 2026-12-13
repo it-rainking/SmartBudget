@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useEffect, useRef, useMemo } from 'react'
-import { Upload, Pencil, Trash2, ChevronLeft, ChevronRight, Plus, Copy, X, Search, SlidersHorizontal, Receipt, Tag, Repeat, Zap } from 'lucide-react'
+import { Upload, Pencil, Trash2, ChevronLeft, ChevronRight, Plus, Copy, X, Search, SlidersHorizontal, Receipt, Tag, Repeat, Zap, ArrowUp, ArrowDown } from 'lucide-react'
 import { DashboardLayout } from '@/components/DashboardLayout'
 import {
   useTransactions,
@@ -17,7 +17,7 @@ import { useRecurringExpenses, useCreateRecurringExpense } from '@/hooks/useRecu
 import { useDismissedDuplicates, useDismissDuplicates, useRestoreDuplicates } from '@/hooks/useDismissedDuplicates'
 import { useCancelRemainingInstallments } from '@/hooks/useInstallments'
 import { PAYPAL_INSTALLMENT_MIN, PAYPAL_INSTALLMENT_MAX } from '@/lib/installments'
-import { findPossibleDuplicates, type DuplicateReason } from '@/lib/duplicates'
+import { comparePair, findPossibleDuplicates, type DuplicateReason } from '@/lib/duplicates'
 import { useToast } from '@/components/Toast'
 import { useSettings } from '@/hooks/useSettings'
 import { useSelectedMonth } from '@/hooks/useSelectedMonth'
@@ -853,10 +853,17 @@ export default function TransazioniPage() {
             </button>
             {showDuplicates && (
               <div className="px-4 pb-4 space-y-3">
-                {duplicatePairs.map(pair => (
+                {duplicatePairs.map(pair => {
+                  const cmp = comparePair(pair.a, pair.b)
+                  return (
                   <div key={pair.key} className="bg-white dark:bg-zinc-800 rounded-lg border border-amber-100 dark:border-amber-900/40">
                     <div className="px-3 py-2 flex items-center justify-between gap-2 border-b border-zinc-100 dark:border-zinc-700">
-                      <span className="text-xs font-medium text-amber-700 dark:text-amber-300">{DUPLICATE_REASON_LABEL[pair.reason]}</span>
+                      <span className="flex flex-wrap items-center gap-1.5 min-w-0">
+                        <span className="text-xs font-medium text-amber-700 dark:text-amber-300">{DUPLICATE_REASON_LABEL[pair.reason]}</span>
+                        {cmp.descriptionsDiffer && (
+                          <span className="px-1.5 rounded text-[11px] font-medium bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300">Descrizioni diverse</span>
+                        )}
+                      </span>
                       <label className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300 cursor-pointer select-none">
                         <input
                           type="checkbox"
@@ -867,15 +874,23 @@ export default function TransazioniPage() {
                         Non è un doppione
                       </label>
                     </div>
-                    {[pair.a, pair.b].map(t => (
+                    {([['a', pair.a], ['b', pair.b]] as const).map(([side, t]) => (
                       <div key={t.id} className="px-3 py-2 flex items-center justify-between gap-2 text-sm">
                         <div className="min-w-0">
-                          <p className="text-zinc-900 dark:text-white truncate">{t.description || (t.category_id ? getCategoryName(t.category_id, t.type) : 'Senza descrizione')}</p>
+                          <p className={`text-zinc-900 dark:text-white truncate ${cmp.descriptionsDiffer ? 'bg-violet-50 dark:bg-violet-900/20 rounded px-1 -mx-1' : ''}`}>{t.description || (t.category_id ? getCategoryName(t.category_id, t.type) : 'Senza descrizione')}</p>
                           <p className="text-xs text-zinc-500 dark:text-zinc-400">{formatDate(t.date)}</p>
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
-                          <span className={`font-semibold ${t.type === 'income' ? 'text-emerald-600' : 'text-red-600'}`}>
-                            {t.type === 'income' ? '+' : '-'}{fmt(t.amount)}
+                          <span className="flex flex-col items-end leading-tight">
+                            <span className={`font-semibold ${t.type === 'income' ? 'text-emerald-600' : 'text-red-600'}`}>
+                              {t.type === 'income' ? '+' : '-'}{fmt(t.amount)}
+                            </span>
+                            {cmp.higher !== null && (
+                              <span className={`flex items-center gap-0.5 text-[11px] font-medium ${cmp.higher === side ? 'text-orange-600 dark:text-orange-400' : 'text-sky-600 dark:text-sky-400'}`}>
+                                {cmp.higher === side ? <ArrowUp size={11} /> : <ArrowDown size={11} />}
+                                {cmp.higher === side ? 'più alto' : 'più basso'}
+                              </span>
+                            )}
                           </span>
                           <button
                             onClick={() => openEditForm(t)}
@@ -895,7 +910,8 @@ export default function TransazioniPage() {
                       </div>
                     ))}
                   </div>
-                ))}
+                  )
+                })}
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                   <p className="text-xs text-amber-700 dark:text-amber-300">
                     {dismissed && !dismissed.synced

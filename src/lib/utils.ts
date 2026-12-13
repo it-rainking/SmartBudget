@@ -141,16 +141,3 @@ export function findSimilarRecurringExpense<T extends { category_id: string | nu
     ) ?? null
   )
 }
-
-/**
- * Testo leggibile di un errore. Gli errori di Supabase (PostgrestError) non
- * sono istanze di Error ma hanno comunque message (e a volte details).
- */
-export function errorMessage(err: unknown, fallback: string): string {
-  if (err instanceof Error && err.message) return err.message
-  if (err && typeof err === 'object' && 'message' in err && typeof err.message === 'string' && err.message) {
-    const details = 'details' in err && typeof err.details === 'string' && err.details ? ` (${err.details})` : ''
-    return err.message + details
-  }
-  return fallback
-}
