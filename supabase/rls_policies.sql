@@ -394,7 +394,6 @@ CREATE POLICY "Users can insert own dismissed duplicates"
 CREATE POLICY "Users can delete own dismissed duplicates"
     ON public.dismissed_duplicates FOR DELETE
     USING ((SELECT auth.uid()) = user_id);
-    USING (auth.uid() = user_id);
 
 -- ============================================
 -- PENSION COMPARISONS POLICIES
@@ -402,16 +401,16 @@ CREATE POLICY "Users can delete own dismissed duplicates"
 
 CREATE POLICY "Users can view own pension comparison"
     ON public.pension_comparisons FOR SELECT
-    USING (auth.uid() = user_id);
+    USING ((SELECT auth.uid()) = user_id);
 
 CREATE POLICY "Users can insert own pension comparison"
     ON public.pension_comparisons FOR INSERT
-    WITH CHECK (auth.uid() = user_id);
+    WITH CHECK ((SELECT auth.uid()) = user_id);
 
 CREATE POLICY "Users can update own pension comparison"
     ON public.pension_comparisons FOR UPDATE
-    USING (auth.uid() = user_id);
+    USING ((SELECT auth.uid()) = user_id);
 
 CREATE POLICY "Users can delete own pension comparison"
     ON public.pension_comparisons FOR DELETE
-    USING (auth.uid() = user_id);
+    USING ((SELECT auth.uid()) = user_id);

@@ -542,7 +542,9 @@ RETURNS TABLE (
     last_price NUMERIC,
     change_pct NUMERIC,
     price_source TEXT,
-    fetched_at TIMESTAMPTZ
+    fetched_at TIMESTAMPTZ,
+    manual_price NUMERIC,
+    manual_priced_at DATE
 ) AS $$
 BEGIN
     IF p_user_id IS DISTINCT FROM auth.uid() THEN
@@ -566,7 +568,9 @@ BEGIN
         ps.price,
         ps.change_pct,
         ps.source,
-        ps.fetched_at
+        ps.fetched_at,
+        mp.price,
+        mp.priced_at
     FROM public.holdings h
     JOIN public.assets a ON a.id = h.asset_id
     LEFT JOIN LATERAL (
@@ -576,6 +580,7 @@ BEGIN
         ORDER BY price_snapshots.fetched_at DESC
         LIMIT 1
     ) ps ON true
+    LEFT JOIN public.manual_prices mp ON mp.asset_id = a.id AND mp.user_id = p_user_id
     WHERE h.user_id = p_user_id;
 END;
 $$ language 'plpgsql' SECURITY DEFINER;
