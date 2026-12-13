@@ -10,8 +10,9 @@ import { formatCurrency, formatDate } from '@/lib/utils'
 import { Modal } from '@/components/ui/Modal'
 import { decodeCsvBuffer } from '@/lib/decodeCsvBuffer'
 import { StatementReview } from '@/components/StatementReview'
+import { AssignImportedCategories } from '@/components/AssignImportedCategories'
 import { fetchExistingForImport, useImportStatement, type ImportStatementResult } from '@/hooks/useImportStatement'
-import { classifyAgainstExisting, defaultIncluded, isSelected, parseStatementFile, type DuplicateDecision, type ReviewItem, type StatementSource } from '@/lib/import'
+import { classifyAgainstExisting, defaultIncluded, errorMessage, isSelected, parseStatementFile, type DuplicateDecision, type ReviewItem, type StatementSource } from '@/lib/import'
 
 const TYPE_LABELS = { income: 'Entrata', expense: 'Spesa', saving: 'Risparmio' }
 const TYPE_COLORS = { income: 'text-emerald-600', expense: 'text-red-600', saving: 'text-blue-600' }
@@ -148,7 +149,7 @@ export function ImportCSVModal({ onClose }: Props) {
       showToast(`${result.inserted + result.replaced} movimenti importati`, 'success')
       setStep('done')
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Errore durante l\'importazione', 'error')
+      showToast(errorMessage(err, 'Errore durante l\'importazione'), 'error')
     }
   }
 
@@ -517,7 +518,7 @@ export function ImportCSVModal({ onClose }: Props) {
 
         {/* Step: Done */}
         {step === 'done' && (
-          <div className="p-12 text-center">
+          <div className="p-6 sm:p-12 text-center">
             <div className="text-5xl mb-4">✅</div>
             <h3 className="text-lg font-semibold text-zinc-800 dark:text-zinc-200 mb-1">Importazione completata</h3>
             {statementResult && (
@@ -527,6 +528,11 @@ export function ImportCSVModal({ onClose }: Props) {
                 {statementResult.alreadyPresent > 0 && (
                   <p className="text-amber-600 dark:text-amber-400">{statementResult.alreadyPresent} già presenti, saltati</p>
                 )}
+              </div>
+            )}
+            {statementResult && statementResult.uncategorized.length > 0 && (
+              <div className="mt-6">
+                <AssignImportedCategories items={statementResult.uncategorized} currency={currency} />
               </div>
             )}
             {importResult && (
