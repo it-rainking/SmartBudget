@@ -15,5 +15,16 @@ ALTER TABLE public.transactions
 
 -- Indice unico: in Postgres i NULL sono distinti, quindi le transazioni
 -- senza external_id non sono vincolate.
+-- Un indice con lo stesso nome ma parziale o non univoco fa fallire l'import
+-- (on_conflict richiede un indice univoco completo): va ricreato.
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_index
+             WHERE indexrelid = to_regclass('public.idx_transactions_user_external_id')
+               AND (NOT indisunique OR indpred IS NOT NULL)) THEN
+    DROP INDEX public.idx_transactions_user_external_id;
+  END IF;
+END $$;
+
 CREATE UNIQUE INDEX IF NOT EXISTS idx_transactions_user_external_id
   ON public.transactions(user_id, external_id);

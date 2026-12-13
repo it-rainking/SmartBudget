@@ -557,11 +557,14 @@ BEGIN
     PERFORM pg_temp.sb_column('import_source', 'transactions', 'external_id',
         'ALTER TABLE public.transactions ADD COLUMN external_id TEXT');
     -- Deve essere UNIQUE: un indice normale con lo stesso nome non protegge
-    -- dai doppioni in import. Se ci sono già doppioni la correzione fallisce
+    -- dai doppioni in import. Un indice parziale (WHERE ...) non basta: l'upsert
+    -- con on_conflict fallisce (42P10), quindi viene ricreato completo.
+    -- Se ci sono già doppioni la correzione fallisce
     -- e lo dice: vanno rimossi a mano prima.
     PERFORM pg_temp.sb_step('import_source', 'indice UNIQUE idx_transactions_user_external_id',
         $q$SELECT EXISTS (SELECT 1 FROM pg_index
-           WHERE indexrelid = to_regclass('public.idx_transactions_user_external_id') AND indisunique)$q$,
+           WHERE indexrelid = to_regclass('public.idx_transactions_user_external_id')
+             AND indisunique AND indpred IS NULL)$q$,
         $f$DROP INDEX IF EXISTS public.idx_transactions_user_external_id;
            CREATE UNIQUE INDEX idx_transactions_user_external_id
            ON public.transactions(user_id, external_id)$f$);

@@ -2,6 +2,7 @@
 
 import { useState } from 'react'
 import { formatCurrency, formatDate } from '@/lib/utils'
+import { comparePair } from '@/lib/duplicates'
 import { STATEMENT_SOURCE_LABELS, isSelected, type DuplicateDecision, type ReviewItem, type StatementSource } from '@/lib/import'
 
 const TYPE_COLORS = { income: 'text-emerald-600 dark:text-emerald-400', expense: 'text-red-600 dark:text-red-400', saving: 'text-blue-600 dark:text-blue-400' }
@@ -133,18 +134,32 @@ export function StatementReview({ source, items, included, warnings, errors, cur
             Simili a una transazione già salvata. &quot;Sostituisci&quot; aggiorna data, importo e descrizione di quella esistente e ne conserva categoria e note.
           </p>
           <ul className="space-y-2">
-            {duplicates.map(d => (
+            {duplicates.map(d => {
+              const cmp = comparePair(d, d.match!)
+              const descClass = cmp.descriptionsDiffer ? 'bg-violet-50 dark:bg-violet-900/20 rounded px-1 -mx-1' : ''
+              const rank = (side: 'a' | 'b') => cmp.higher === null ? null : (
+                <span className={`font-medium ${cmp.higher === side ? 'text-orange-600 dark:text-orange-400' : 'text-sky-600 dark:text-sky-400'}`}>
+                  {cmp.higher === side ? ' ↑ più alto' : ' ↓ più basso'}
+                </span>
+              )
+              return (
               <li key={d.external_id} className="rounded-lg border border-orange-200 dark:border-orange-800 bg-orange-50/50 dark:bg-orange-900/10 p-3 space-y-2">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                  <div>
-                    <p className="text-zinc-500 dark:text-zinc-400">Dall&apos;estratto</p>
-                    <p className="text-zinc-800 dark:text-zinc-200 truncate" title={d.description}>{d.description}</p>
-                    <p className={TYPE_COLORS[d.type]}>{formatDate(d.date)} · {fmt(d.amount)}</p>
+                {(cmp.descriptionsDiffer || cmp.higher === null) && (
+                  <div className="flex flex-wrap gap-1.5 text-[11px] font-medium">
+                    {cmp.descriptionsDiffer && <span className="px-1.5 rounded bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-300">Descrizioni diverse</span>}
+                    {cmp.higher === null && <span className="px-1.5 rounded bg-zinc-100 text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300">Stesso importo</span>}
                   </div>
-                  <div>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                  <div className="min-w-0">
+                    <p className="text-zinc-500 dark:text-zinc-400">Dall&apos;estratto</p>
+                    <p className={`text-zinc-800 dark:text-zinc-200 truncate ${descClass}`} title={d.description}>{d.description}</p>
+                    <p className={TYPE_COLORS[d.type]}>{formatDate(d.date)} · {fmt(d.amount)}{rank('a')}</p>
+                  </div>
+                  <div className="min-w-0">
                     <p className="text-zinc-500 dark:text-zinc-400">Già salvata</p>
-                    <p className="text-zinc-800 dark:text-zinc-200 truncate" title={d.match!.description ?? ''}>{d.match!.description || '(senza descrizione)'}</p>
-                    <p className="text-zinc-600 dark:text-zinc-400">{formatDate(d.match!.date)} · {fmt(Number(d.match!.amount))}</p>
+                    <p className={`text-zinc-800 dark:text-zinc-200 truncate ${descClass}`} title={d.match!.description ?? ''}>{d.match!.description || '(senza descrizione)'}</p>
+                    <p className="text-zinc-600 dark:text-zinc-400">{formatDate(d.match!.date)} · {fmt(Number(d.match!.amount))}{rank('b')}</p>
                   </div>
                 </div>
                 <div role="radiogroup" aria-label="Cosa fare" className="grid grid-cols-3 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 p-0.5 text-xs">
@@ -161,7 +176,8 @@ export function StatementReview({ source, items, included, warnings, errors, cur
                   ))}
                 </div>
               </li>
-            ))}
+              )
+            })}
           </ul>
         </section>
       )}
