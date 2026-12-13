@@ -62,13 +62,16 @@ export function Modal({
         className={classNames(
           'relative w-full bg-white dark:bg-zinc-800 shadow-xl',
           'rounded-t-2xl sm:rounded-2xl max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto',
-          'pb-[env(safe-area-inset-bottom)] sm:pb-0',
           SIZES[size],
           className,
         )}
       >
         <div aria-hidden="true" className="sm:hidden mx-auto mt-2 mb-1 h-1.5 w-10 rounded-full bg-zinc-300 dark:bg-zinc-600" />
         {children}
+        {/* Spazio per la barra di sistema iOS. Un padding-bottom sul pannello
+            sovrascriverebbe quello passato in className (p-6): i bottoni
+            finirebbero attaccati al bordo inferiore. */}
+        <div aria-hidden="true" className="sm:hidden shrink-0 h-[env(safe-area-inset-bottom)]" />
       </div>
     </div>
   )
