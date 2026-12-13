@@ -99,7 +99,7 @@ export function StatementReview({ source, items, included, warnings, errors, cur
       </div>
 
       <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        Estratto {STATEMENT_SOURCE_LABELS[source]}. Le spese senza categoria finiscono in &quot;Non categorizzato&quot;: puoi assegnarla dopo dalla lista transazioni.
+        Estratto {STATEMENT_SOURCE_LABELS[source]}. I movimenti senza categoria (spese, entrate e risparmi) finiscono in &quot;Non categorizzato&quot;: puoi assegnarla dopo dalla lista transazioni.
       </p>
 
       {warnings.map(w => (

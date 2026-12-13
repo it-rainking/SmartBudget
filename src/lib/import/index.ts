@@ -8,6 +8,8 @@ import { readXlsxRows } from './xlsx'
 import type { ParsedStatement, StatementCandidate } from './types'
 
 export * from './types'
+export { CATEGORY_DEFAULTS, UNCATEGORIZED, categoryDefFor } from './categories'
+export type { CategoryDef } from './categories'
 export { classifyAgainstExisting, isSelected, defaultIncluded } from './dedupe'
 export type { ReviewItem, DuplicateDecision, ExistingTransaction } from './dedupe'
 

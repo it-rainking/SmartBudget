@@ -3,7 +3,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { addDays } from '@/lib/utils'
-import { isSelected, type CategoryKey, type ExistingTransaction, type ReviewItem, type StatementCandidate } from '@/lib/import'
+import { categoryDefFor, isSelected, type CategoryDef, type ExistingTransaction, type ReviewItem, type StatementCandidate } from '@/lib/import'
 
 const PAGE = 1000
 const MARGIN_DAYS = 3
@@ -11,11 +11,6 @@ const MIGRATION_HINT = 'Esegui prima la migrazione supabase/migrate_import_sourc
 
 type TxType = 'income' | 'expense' | 'saving'
 const CATEGORY_TABLE = { income: 'income_categories', expense: 'expense_categories', saving: 'saving_categories' } as const
-
-const CATEGORY_DEFAULTS: Record<CategoryKey, { name: string; icon: string; color: string }> = {
-  investimenti: { name: 'Investimenti', icon: '📈', color: '#10b981' },
-  satispay: { name: 'Satispay', icon: '📱', color: '#ef4444' },
-}
 
 /**
  * Transazioni dell'utente nel periodo dell'estratto (±3 giorni), per il
@@ -51,10 +46,13 @@ export async function fetchExistingForImport(candidates: StatementCandidate[]): 
   return out
 }
 
-/** Id della categoria con quel nome (case-insensitive), creata se manca. */
-async function ensureCategory(userId: string, type: TxType, key: CategoryKey): Promise<string | null> {
+/**
+ * Id della categoria con quel nome (case-insensitive), creata se manca.
+ * Lancia un errore se non riesce a crearla: la transazione senza categoria
+ * verrebbe comunque rifiutata dal database (category_id NOT NULL).
+ */
+export async function ensureCategory(userId: string, type: TxType, def: CategoryDef): Promise<string> {
   const table = CATEGORY_TABLE[type]
-  const def = CATEGORY_DEFAULTS[key]
   const { data: found } = await supabase
     .from(table)
     .select('id')
@@ -68,7 +66,7 @@ async function ensureCategory(userId: string, type: TxType, key: CategoryKey): P
     .insert({ user_id: userId, name: def.name, icon: def.icon, color: def.color, sort_order: 99 })
     .select('id')
     .single()
-  if (error) return null
+  if (error || !created) throw new Error(`Impossibile creare la categoria "${def.name}": ${error?.message ?? 'errore sconosciuto'}`)
   return created.id
 }
 
@@ -96,21 +94,14 @@ export function useImportStatement() {
       const toInsert = selected.filter(i => !(i.match && i.decision === 'replace'))
       const toReplace = selected.filter(i => i.match && i.decision === 'replace')
 
-      // Categorie concordate (Investimenti, Satispay), create al primo uso.
-      const categoryIds = new Map<string, string | null>()
+      // Categorie concordate (Investimenti, Satispay) o "Non categorizzato"
+      // del tipo giusto, create al primo uso.
+      const categoryIds = new Map<string, string>()
+      const categoryKeyOf = (i: (typeof toInsert)[number]) => `${i.type}|${categoryDefFor(i.categoryKey).name}`
       for (const item of toInsert) {
-        if (!item.categoryKey) continue
-        const k = `${item.type}|${item.categoryKey}`
-        if (!categoryIds.has(k)) categoryIds.set(k, await ensureCategory(userId, item.type, item.categoryKey))
+        const k = categoryKeyOf(item)
+        if (!categoryIds.has(k)) categoryIds.set(k, await ensureCategory(userId, item.type, categoryDefFor(item.categoryKey)))
       }
-
-      const { data: uncat } = await supabase
-        .from('expense_categories')
-        .select('id')
-        .eq('user_id', userId)
-        .eq('name', 'Non categorizzato')
-        .maybeSingle()
-      const uncatId = uncat?.id ?? null
 
       const rows = toInsert.map(i => ({
         user_id: userId,
@@ -119,8 +110,7 @@ export function useImportStatement() {
         amount: i.amount,
         description: i.description || null,
         payment_method: i.payment_method,
-        category_id: (i.categoryKey ? categoryIds.get(`${i.type}|${i.categoryKey}`) : null)
-          ?? (i.type === 'expense' ? uncatId : null),
+        category_id: categoryIds.get(categoryKeyOf(i))!,
         import_source: i.source,
         external_id: i.external_id,
         is_exceptional: false,

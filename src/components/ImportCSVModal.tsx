@@ -6,7 +6,7 @@ import { parseCSV, parseOFX, resolveCategoryNames, findSimilarTransactions, type
 import { useToast } from '@/components/Toast'
 import { useSettings } from '@/hooks/useSettings'
 import { useExpenseCategories, useIncomeCategories, useSavingCategories } from '@/hooks/useCategories'
-import { formatCurrency, formatDate } from '@/lib/utils'
+import { errorMessage, formatCurrency, formatDate } from '@/lib/utils'
 import { Modal } from '@/components/ui/Modal'
 import { decodeCsvBuffer } from '@/lib/decodeCsvBuffer'
 import { StatementReview } from '@/components/StatementReview'
@@ -148,7 +148,7 @@ export function ImportCSVModal({ onClose }: Props) {
       showToast(`${result.inserted + result.replaced} movimenti importati`, 'success')
       setStep('done')
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Errore durante l\'importazione', 'error')
+      showToast(errorMessage(err, 'Errore durante l\'importazione'), 'error')
     }
   }
 
@@ -181,8 +181,8 @@ export function ImportCSVModal({ onClose }: Props) {
         showToast(`${result.inserted} transazioni importate`, 'success')
       }
       setStep('done')
-    } catch {
-      showToast('Errore durante l\'importazione', 'error')
+    } catch (err) {
+      showToast(errorMessage(err, 'Errore durante l\'importazione'), 'error')
     }
   }
 

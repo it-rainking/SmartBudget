@@ -6,6 +6,8 @@ import { addDays } from '@/lib/utils'
 import { findImportedInstallmentDuplicates, INSTALLMENT_IMPORT_TOLERANCE_DAYS } from '@/lib/installments'
 import type { ParsedTransaction } from '@/lib/importParsers'
 import { fetchAllRows } from '@/lib/supabaseFetchAll'
+import { UNCATEGORIZED } from '@/lib/import'
+import { ensureCategory } from './useImportStatement'
 
 // ─── Import Mutation ───────────────────────────────────────────────────────────
 
@@ -16,15 +18,6 @@ export function useImportTransactions() {
     mutationFn: async (rows: ParsedTransaction[]): Promise<{ inserted: number; skipped: number }> => {
       const { data: auth } = await supabase.auth.getUser()
       if (!auth.user) throw new Error('Non autenticato')
-
-      // Recupera la categoria "Non categorizzato" per le spese senza categoria
-      const { data: uncatCategory } = await supabase
-        .from('expense_categories')
-        .select('id')
-        .eq('user_id', auth.user.id)
-        .eq('name', 'Non categorizzato')
-        .maybeSingle()
-      const uncatId = uncatCategory?.id ?? null
 
       // Rilevamento duplicati: query transazioni esistenti nell'intervallo di date delle righe
       const dates = rows.map(r => r.date)
@@ -76,6 +69,14 @@ export function useImportTransactions() {
 
       if (unique.length === 0) return { inserted: 0, skipped: rows.length }
 
+      // category_id è obbligatorio: le righe senza categoria (anche entrate e
+      // risparmi) vanno in "Non categorizzato" del loro tipo, creata se manca.
+      const uncatIds = new Map<string, string>()
+      for (const r of unique) {
+        if (r.category_id || uncatIds.has(r.type)) continue
+        uncatIds.set(r.type, await ensureCategory(auth.user.id, r.type, UNCATEGORIZED))
+      }
+
       const inserts = unique.map(r => ({
         user_id: auth.user!.id,
         date: r.date,
@@ -83,10 +84,8 @@ export function useImportTransactions() {
         amount: r.amount,
         description: r.description || null,
         payment_method: r.payment_method || null,
-        // Usa category_id se fornita dal CSV/AI, altrimenti fallback alla categoria default
-        category_id: r.category_id !== undefined
-          ? r.category_id
-          : (r.type === 'expense' ? uncatId : null),
+        // Usa category_id se fornita dal CSV/AI, altrimenti "Non categorizzato"
+        category_id: r.category_id || uncatIds.get(r.type) || null,
         subcategory_id: r.subcategory_id ?? null,
         tags: r.tags ?? null,
         notes: r.notes ?? null,
