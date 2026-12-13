@@ -45,9 +45,10 @@ const ImportCSVModal = dynamic(() => import('@/components/ImportCSVModal').then(
 const PAGE_SIZE = 20
 const UNCATEGORIZED = '__uncategorized__'
 const DUPLICATE_REASON_LABEL: Record<DuplicateReason, string> = {
-  both: 'Stesso importo e descrizione simile',
-  amount: 'Stesso importo in giorni consecutivi',
-  description: 'Descrizione simile, importo vicino',
+  same_day_equal: 'Stesso importo, stesso giorno',
+  same_day_similar: 'Importo simile, stesso giorno',
+  near_equal: 'Stesso importo, giorni vicini',
+  near_similar: 'Importo simile, giorni vicini',
 }
 
 // "Sab 10 ottobre" per le intestazioni dei giorni nella lista
@@ -342,11 +343,20 @@ export default function TransazioniPage() {
   const [showDuplicates, setShowDuplicates] = useState(false)
   // Coppie spuntate come "non doppioni", in attesa del tasto Conferma
   const [checkedDuplicates, setCheckedDuplicates] = useState<Set<string>>(new Set())
-  const allDuplicatePairs = useMemo(() => findPossibleDuplicates(transactions ?? []), [transactions])
-  const duplicatePairs = allDuplicatePairs.filter(p => !dismissed?.keys.has(p.key))
+  // Le coppie confermate entrano nell'abbinamento: una transazione scartata
+  // con una riga può ancora abbinarsi a un'altra negli step successivi
+  const duplicatePairs = useMemo(
+    () => findPossibleDuplicates(transactions ?? [], dismissed?.keys),
+    [transactions, dismissed?.keys]
+  )
   // Coppie del mese già confermate: ripristinabili in caso di errore
-  const dismissedInMonth = allDuplicatePairs.filter(p => dismissed?.keys.has(p.key)).map(p => p.key)
-  const checkedVisible = duplicatePairs.filter(p => checkedDuplicates.has(p.key)).map(p => p.key)
+  const dismissedInMonth = useMemo(() => {
+    if (!dismissed) return []
+    const ids = new Set((transactions ?? []).map(t => t.id))
+    return [...dismissed.keys].filter(k => k.split('|').every(id => ids.has(id)))
+  }, [dismissed, transactions])
+  const checkedGroups = duplicatePairs.filter(p => checkedDuplicates.has(p.key))
+  const checkedVisible = checkedGroups.flatMap(p => p.pairKeys)
 
   const toggleDuplicateCheck = (key: string) => {
     setCheckedDuplicates(prev => {
@@ -361,7 +371,7 @@ export default function TransazioniPage() {
     try {
       await dismissDuplicates.mutateAsync({ keys: checkedVisible, synced: dismissed?.synced ?? false })
       setCheckedDuplicates(new Set())
-      showToast(checkedVisible.length === 1 ? 'Coppia segnata come non doppione' : `${checkedVisible.length} coppie segnate come non doppioni`, 'success')
+      showToast(checkedGroups.length === 1 ? 'Segnato come non doppione' : `${checkedGroups.length} gruppi segnati come non doppioni`, 'success')
     } catch (err) {
       showToast(`Conferma non salvata: ${errorMessage(err)}`, 'error')
     }
@@ -854,7 +864,11 @@ export default function TransazioniPage() {
             {showDuplicates && (
               <div className="px-4 pb-4 space-y-3">
                 {duplicatePairs.map(pair => {
-                  const cmp = comparePair(pair.a, pair.b)
+                  // "Più alto/più basso" ha senso solo in coppia; i gruppi di 3+
+                  // nascono solo da importi uguali
+                  const cmp = pair.items.length === 2
+                    ? comparePair(pair.items[0], pair.items[1])
+                    : { higher: null, descriptionsDiffer: pair.items.some(t => comparePair(t, pair.items[0]).descriptionsDiffer) }
                   return (
                   <div key={pair.key} className="bg-white dark:bg-zinc-800 rounded-lg border border-amber-100 dark:border-amber-900/40">
                     <div className="px-3 py-2 flex items-center justify-between gap-2 border-b border-zinc-100 dark:border-zinc-700">
@@ -871,10 +885,12 @@ export default function TransazioniPage() {
                           onChange={() => toggleDuplicateCheck(pair.key)}
                           className="w-4 h-4 rounded accent-emerald-600"
                         />
-                        Non è un doppione
+                        {pair.items.length === 2 ? 'Non è un doppione' : 'Non sono doppioni'}
                       </label>
                     </div>
-                    {([['a', pair.a], ['b', pair.b]] as const).map(([side, t]) => (
+                    {pair.items.map((t, index) => {
+                      const side = index === 0 ? 'a' : 'b'
+                      return (
                       <div key={t.id} className="px-3 py-2 flex items-center justify-between gap-2 text-sm">
                         <div className="min-w-0">
                           <p className={`text-zinc-900 dark:text-white truncate ${cmp.descriptionsDiffer ? 'bg-violet-50 dark:bg-violet-900/20 rounded px-1 -mx-1' : ''}`}>{t.description || (t.category_id ? getCategoryName(t.category_id, t.type) : 'Senza descrizione')}</p>
@@ -908,7 +924,8 @@ export default function TransazioniPage() {
                           </button>
                         </div>
                       </div>
-                    ))}
+                      )
+                    })}
                   </div>
                   )
                 })}
@@ -916,14 +933,14 @@ export default function TransazioniPage() {
                   <p className="text-xs text-amber-700 dark:text-amber-300">
                     {dismissed && !dismissed.synced
                       ? 'Conferme salvate solo in questo browser: esegui supabase/migrate_dismissed_duplicates.sql per sincronizzarle.'
-                      : 'Spunta le coppie che non sono doppioni e conferma: non compariranno più.'}
+                      : 'Spunta i casi che non sono doppioni e conferma: non compariranno più.'}
                   </p>
                   <button
                     onClick={handleConfirmNotDuplicates}
                     disabled={!dismissed || checkedVisible.length === 0 || dismissDuplicates.isPending}
                     className="px-3 py-1.5 text-sm font-medium rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white transition-colors"
                   >
-                    {dismissDuplicates.isPending ? 'Salvataggio...' : `Conferma${checkedVisible.length ? ` (${checkedVisible.length})` : ''}`}
+                    {dismissDuplicates.isPending ? 'Salvataggio...' : `Conferma${checkedGroups.length ? ` (${checkedGroups.length})` : ''}`}
                   </button>
                 </div>
               </div>

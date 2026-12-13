@@ -143,6 +143,9 @@ export interface Transaction {
   // Movimento eccezionale/una tantum: conta nei totali reali ma è escluso
   // da medie, delta mese su mese, trend annuali, stime e alert
   is_exceptional: boolean
+  // Import da estratto (migrate_import_source.sql): fonte e impronta del movimento
+  import_source?: string | null
+  external_id?: string | null
   created_at: string
   updated_at: string
   // Joined fields
