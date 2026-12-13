@@ -10,6 +10,7 @@ import type { ParsedStatement, StatementCandidate } from './types'
 export * from './types'
 export { classifyAgainstExisting, isSelected, defaultIncluded } from './dedupe'
 export type { ReviewItem, DuplicateDecision, ExistingTransaction } from './dedupe'
+export * from './rows'
 
 export interface StatementResult extends ParsedStatement {
   candidates: StatementCandidate[]
