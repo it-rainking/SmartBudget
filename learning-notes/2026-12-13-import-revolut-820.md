@@ -7,3 +7,4 @@
 - Lotti da 200: se uno fallisce, i precedenti sono già salvati; il messaggio lo dice e riprovare è sicuro grazie all'indice unico `(user_id, external_id)` con `ignoreDuplicates`.
 - `.in('id', ids)` va nell'URL: con centinaia di UUID si supera il limite. Spezzare a blocchi di 100.
 - Verifica UI: build del check mobile + Playwright con `page.route()` sulle POST a `/rest/v1/transactions` per simulare la risposta di Supabase (il fake risponde `[]` alle scritture).
+- Stesso difetto nell'import CSV/OFX generico (`useImportTransactions.ts`): fallback solo per le spese e un unico insert di tutte le righe. Corretto nella stessa PR con il ripiego per tipo, i lotti da 200 e il catch che ora mostra il messaggio vero.

@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, useRef, useMemo } from 'react'
-import { useImportTransactions } from '@/hooks/useImportTransactions'
+import { useImportTransactions, type ImportTransactionsResult } from '@/hooks/useImportTransactions'
 import { parseCSV, parseOFX, resolveCategoryNames, findSimilarTransactions, type ParsedTransaction, type ParseRowError } from '@/lib/importParsers'
 import { useToast } from '@/components/Toast'
 import { useSettings } from '@/hooks/useSettings'
@@ -53,7 +53,7 @@ export function ImportCSVModal({ onClose }: Props) {
   const [included, setIncluded] = useState<Set<string>>(new Set())
   const [isAnalyzing, setIsAnalyzing] = useState(false)
   const [statementResult, setStatementResult] = useState<ImportStatementResult | null>(null)
-  const [importResult, setImportResult] = useState<{ inserted: number; skipped: number } | null>(null)
+  const [importResult, setImportResult] = useState<ImportTransactionsResult | null>(null)
   const [isCategorizingAI, setIsCategorizingAI] = useState(false)
 
   const currency = settings?.currency || 'EUR'
@@ -182,8 +182,8 @@ export function ImportCSVModal({ onClose }: Props) {
         showToast(`${result.inserted} transazioni importate`, 'success')
       }
       setStep('done')
-    } catch {
-      showToast('Errore durante l\'importazione', 'error')
+    } catch (err) {
+      showToast(errorMessage(err, 'Errore durante l\'importazione'), 'error')
     }
   }
 
@@ -530,11 +530,11 @@ export function ImportCSVModal({ onClose }: Props) {
                 )}
               </div>
             )}
-            {statementResult && statementResult.uncategorized.length > 0 && (
+            {(statementResult ?? importResult)?.uncategorized.length ? (
               <div className="mt-6">
-                <AssignImportedCategories items={statementResult.uncategorized} currency={currency} />
+                <AssignImportedCategories items={(statementResult ?? importResult)!.uncategorized} currency={currency} />
               </div>
-            )}
+            ) : null}
             {importResult && (
               <div className="text-sm text-zinc-500 dark:text-zinc-400 space-y-1 mt-2">
                 <p>{importResult.inserted} transazioni importate</p>

@@ -32,7 +32,7 @@ const CATEGORY_DEFAULTS: Record<CategoryKey, CategoryDef> = {
   investimenti: { name: 'Investimenti', icon: '📈', color: '#10b981' },
   satispay: { name: 'Satispay', icon: '📱', color: '#ef4444' },
 }
-const UNCATEGORIZED_DEF: CategoryDef = { name: UNCATEGORIZED_NAME, icon: '❔', color: '#a1a1aa' }
+export const UNCATEGORIZED_DEF: CategoryDef = { name: UNCATEGORIZED_NAME, icon: '❔', color: '#a1a1aa' }
 
 /**
  * Transazioni dell'utente nel periodo dell'estratto (±3 giorni), per il
@@ -69,7 +69,7 @@ export async function fetchExistingForImport(candidates: StatementCandidate[]): 
 }
 
 /** Id della categoria con quel nome (case-insensitive), creata se manca. */
-async function ensureCategory(userId: string, type: TxType, def: CategoryDef): Promise<string | null> {
+export async function ensureCategory(userId: string, type: TxType, def: CategoryDef): Promise<string | null> {
   const table = CATEGORY_TABLE[type]
   const { data: found } = await supabase
     .from(table)
