@@ -106,6 +106,10 @@ export function classifyMovements(movements: RawMovement[], opts: ClassifyOption
       return skip(m.source === 'fineco' ? 'Movimento non ancora contabilizzato' : `Movimento non completato (${m.state})`)
     }
 
+    // Commissione uguale o maggiore dell'importo: niente da registrare, e la
+    // riga farebbe fallire l'intero import (importo > 0 obbligatorio).
+    if (!(c.amount > 0)) return skip('Importo netto nullo o negativo dopo la commissione')
+
     // ── Patrimonio, non spesa ──
     if (all.includes('COMPRAVENDITATITOLI')) return skip('Compravendita titoli: gestita in Investimenti')
     if (desc.includes('ROBOPORTFOLIO')) {

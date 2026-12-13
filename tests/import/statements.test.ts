@@ -167,6 +167,21 @@ describe('external_id', () => {
   })
 })
 
+describe('importo netto dopo la commissione', () => {
+  it('scarta le righe con commissione uguale o maggiore dell\'importo, invece di bloccare l\'import', () => {
+    const [zero, negative, ok] = classifyMovements([
+      mv({ line: 1, amount: 1, fee: 1, description: 'Pagamento da Mario', kind: 'Bonifico' }),
+      mv({ line: 2, amount: 0.5, fee: 1, description: 'Pagamento da Anna', kind: 'Bonifico' }),
+      mv({ line: 3, amount: 10, fee: 1, description: 'Pagamento da Luca', kind: 'Bonifico' }),
+    ])
+    expect(zero.status).toBe('skip')
+    expect(zero.reason).toMatch(/netto nullo o negativo/)
+    expect(negative.status).toBe('skip')
+    expect(ok.status).toBe('import')
+    expect(ok.amount).toBe(9)
+  })
+})
+
 describe('classifyAgainstExisting', () => {
   const candidates = classifyMovements([
     mv({ line: 1, description: 'Esselunga Milano', amount: -42.3 }),

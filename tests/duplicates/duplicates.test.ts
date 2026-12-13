@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  comparePair,
   dayBandIndexes,
   descriptionSimilarity,
   duplicatePairKey,
@@ -65,5 +66,22 @@ describe('findPossibleDuplicates', () => {
       [tx('a', '2026-10-01', 20), tx('b', '2026-10-01', 20)],
       new Set([duplicatePairKey('b', 'a')]),
     )).toHaveLength(0)
+  })
+})
+
+describe('comparePair', () => {
+  it('indica quale importo è più alto', () => {
+    expect(comparePair({ amount: 10 }, { amount: 12.5 }).higher).toBe('b')
+    expect(comparePair({ amount: '20.00' }, { amount: 19.99 }).higher).toBe('a')
+  })
+
+  it('nessun più alto se gli importi coincidono al centesimo', () => {
+    expect(comparePair({ amount: 10.001 }, { amount: 10 }).higher).toBeNull()
+  })
+
+  it('descrizioni diverse ignorando maiuscole e spazi', () => {
+    expect(comparePair({ amount: 1, description: ' Esselunga  Milano' }, { amount: 1, description: 'esselunga milano' }).descriptionsDiffer).toBe(false)
+    expect(comparePair({ amount: 1, description: 'Esselunga' }, { amount: 1, description: 'Esselunga Milano' }).descriptionsDiffer).toBe(true)
+    expect(comparePair({ amount: 1, description: null }, { amount: 1, description: '' }).descriptionsDiffer).toBe(false)
   })
 })

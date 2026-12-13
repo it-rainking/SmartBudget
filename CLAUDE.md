@@ -80,6 +80,7 @@ tests/          vitest: investments, installments, duplicates, kakebo, pension, 
 - `.env.local`: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (gitignored). Server (non in `.env.example`): `ANTHROPIC_API_KEY` (route `/api/ai/*`), `CRON_SECRET`, `GSHEET_ID` (opzionale), chiavi Resend/Telegram per le notifiche.
 - Scripts: `npm run dev | build | start | lint | test` (vitest, copre solo logica pura in `src/lib/`; il resto va verificato a mano).
 - Warning `baseline-browser-mapping` e `middleware → proxy`: non bloccanti.
+- **Versione**: `package.json` → `version` (semver) e `lastPr` (numero della PR che la porta), mostrati da `VersionBadge` ("v0.2.0 · PR #82 · rev. …"). Ogni PR aggiorna `lastPr` al proprio numero e, se cambia funzionalità, la versione.
 - **Deploy**: Railway (`railway.toml`: build `npm run build`, start `npm run start`, healthcheck `/`). Verifica allineamento con `GET /api/health` → `commit_short`. Dettagli in `DEPLOY.md`.
 - **Cron**: `/api/cron/prices` e `/api/notifications/process` sono POST con `CRON_SECRET`; `vercel.json` è inerte su Railway, lo scheduler è in `.github/workflows/cron-*.yml` (secret `APP_URL`, `CRON_SECRET`).
 

@@ -49,6 +49,8 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR || '.next',
   env: {
     NEXT_PUBLIC_APP_VERSION: pkg.version,
+    // Numero dell'ultima PR inclusa: aggiornarlo in package.json ("lastPr") a ogni PR
+    NEXT_PUBLIC_APP_LAST_PR: String(pkg.lastPr ?? ''),
     NEXT_PUBLIC_APP_REVISION: revisionDate(),
   },
   // yahoo-finance2 ships un dynamic import verso i propri file di test (usati
