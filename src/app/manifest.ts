@@ -8,8 +8,8 @@ export default function manifest(): MetadataRoute.Manifest {
       "Piattaforma completa per la gestione di budget, entrate, spese, risparmi e fatture.",
     start_url: "/dashboard/mensile",
     display: "standalone",
-    background_color: "#0a6640",
-    theme_color: "#10b981",
+    background_color: "#1e4b93",
+    theme_color: "#17a0b8",
     orientation: "portrait",
     icons: [
       {
@@ -19,19 +19,13 @@ export default function manifest(): MetadataRoute.Manifest {
         purpose: "any",
       },
       {
-        src: "/icon-192.png",
-        sizes: "192x192",
-        type: "image/png",
-        purpose: "maskable",
-      },
-      {
         src: "/icon-512.png",
         sizes: "512x512",
         type: "image/png",
         purpose: "any",
       },
       {
-        src: "/icon-512.png",
+        src: "/icon-maskable-512.png",
         sizes: "512x512",
         type: "image/png",
         purpose: "maskable",
