@@ -131,6 +131,17 @@ Join holdings↔assets↔ultimo price_snapshot (LATERAL) in una sola query; usat
 
 Lo snapshot di mercato vince sul manuale perché è automatico e fresco: un prezzo scritto a mano mesi fa e dimenticato non deve coprire il dato reale quando questo esiste. Il prezzo manuale va inserito **nella stessa unità del prezzo di mercato**: per i titoli quotati in percentuale del nominale è la percentuale (es. 96,44), non il controvalore — al resto pensa `price_divisor`. Migrazione DB: `supabase/migrate_investments_manual_prices.sql`.
 
+### Controllo e correzione delle migrazioni
+
+`supabase/check_and_fix_migrations.sql`, da lanciare nel SQL Editor quando non si sa quali migrazioni sono state applicate. Per ogni oggetto (tabella, colonna, vincolo, indice, RLS, policy, trigger, RPC, backfill) legge lo stato, applica la correzione solo se manca e chiude con un report `migrazione | oggetto | prima | azione | dopo` (righe da correggere in cima). Si può rieseguire: al secondo giro tutto OK.
+
+- Copre tutte le `migrate_*.sql` tranne `migrate_dedupe_categories.sql`. `migrate_categories_v2.sql` è solo segnalata (INFO): rieseguirla cancellerebbe categorie che l'onboarding crea ancora.
+- Ordine per dipendenza; l'ottimizzazione `(SELECT auth.uid())` gira per ultima e copre anche le policy create dopo `migrate_performance.sql`.
+- Controlli che un `IF NOT EXISTS` non fa: RPC `get_investment_summary` a 18 colonne (DROP/CREATE in due migrazioni, l'ordine sbagliato perdeva `manual_price`), CHECK di `spending_group` e `asset_class` con `'bond'`, indice `idx_transactions_user_external_id` davvero UNIQUE, `is_exceptional` NOT NULL.
+- Normalizzazione "Carta di Credito/Debito" → "Carta" solo per chi non ha quel metodo in `settings.payment_methods`.
+- Tutte le correzioni stanno in un solo blocco `DO`: un errore annulla tutto e indica il passo (es. doppioni di `external_id` che impediscono l'indice unico).
+- Ogni nuova migrazione va aggiunta qui con i suoi controlli.
+
 ### Tipi TypeScript
 
 - `src/types/database.ts` — tipi Supabase 2.84 (Row/Insert/Update + Relationships)

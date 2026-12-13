@@ -22,6 +22,7 @@ RLS su tutte le tabelle con `user_id = auth.uid()`. Tabelle globali (non per-ute
 Principali: `profiles`, `settings`, `{income,expense,saving}_categories`, `expense_subcategories`, `transactions`, `recurring_expenses`, `invoices`, `goals`, `debt_items`, `monthly_budgets(+_items)`, `notifications`, `assets`, `holdings`, `price_snapshots`, `manual_prices`, `pension_comparisons`, `dismissed_duplicates`. Colonne chiave e note: `docs/ARCHITETTURA.md`.
 RPC: `get_balance_flow_before(p_date)`, `create_default_categories(p_user_id)`, `get_investment_summary(p_user_id)`.
 Migrazioni in `supabase/` (`migrate_*.sql`, anche riflesse in `schema.sql`/`rls_policies.sql`).
+`supabase/check_and_fix_migrations.sql`: controlla e applica solo ciò che manca di tutte le migrazioni (tranne `migrate_dedupe_categories`), report finale; idempotente. Nuova migrazione → aggiungere lì i suoi controlli.
 
 **Supabase 2.84**: ogni tabella del tipo `Database` richiede `Relationships: []` (anche vuota); FK dichiarate con `foreignKeyName`, `columns`, `isOneToOne`, `referencedRelation`, `referencedColumns`; lo schema `public` deve avere `Views`, `Enums`, `CompositeTypes`.
 
