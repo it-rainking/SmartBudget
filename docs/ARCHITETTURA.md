@@ -53,6 +53,7 @@ Versione completa dell'ex CLAUDE.md. Il `CLAUDE.md` in root è la versione compa
 /api/notifications/process → POST: job processor notifiche
 /api/notifications/test   → POST: test endpoint notifiche
 /api/ai/categorize        → POST: suggerimenti categoria via Claude
+/api/ai/category-drift    → POST: esercenti con movimenti in categorie diverse dalla abituale + giudizio Claude (fix/review/keep)
 /api/ai/insights          → POST: insight finanziari mensili via Claude
 /api/ai/simplify-categories → POST: suggerimenti di semplificazione categorie
 /api/investments/import   → POST: import CSV Fineco (sostituisce integralmente le holdings)
@@ -419,6 +420,13 @@ Stesso modal di `/transazioni`: `parseStatementFile()` (`src/lib/import/index.ts
 - **Assegna categorie** (`AssignImportedCategories.tsx`, passo finale del modal): i movimenti appena importati in "Non categorizzato" raggruppati per tipo e descrizione (`groupUncategorized()`), una categoria per gruppo salvata con `useAssignImportedCategory()` (update a blocchi di 100 id). "Suggerisci con AI" usa `/api/ai/categorize` e precompila solo categorie del tipo giusto; salva sempre l'utente.
 
 ---
+
+## Coerenza delle categorie
+
+Logica pura in `src/lib/categoryConsistency.ts` (testata in `tests/categories/`). L'esercente è riconosciuto da `merchantKey()`: prime due parole significative della descrizione (tokenizer e stopword di `duplicates.ts`, numeri esclusi), con `merchantHead()` (prima parola, almeno 4 lettere) come ripiego. Soglie: la categoria dominante deve avere almeno 3 usi e il 60% dei movimenti dell'esercente; una categoria che copre già il 25% è uso misto, non errore.
+
+- **Ex ante** (`CategoryHint`, sotto la descrizione in `/transazioni` e in `QuickAddSheet`): `checkCategoryChoice()` sullo storico di 12 mesi (`useCategoryHistory`, chiave `['transactions', 'category_history']`, una query leggera senza AI). Senza categoria scelta propone la dominante ("Di solito: Alimentari, 47 su 50"); con una categoria rara per quell'esercente mostra un avviso ambra con "Usa Alimentari". Non blocca il salvataggio. "Non categorizzato" è escluso dallo storico.
+- **Ex post** (`CategoryDriftPanel` in Impostazioni, ancora `#coerenza-categorie`): `/api/ai/category-drift` legge i movimenti degli ultimi 12 mesi, `findCategoryDrift()` trova i gruppi con dominante netta e movimenti altrove (anche senza categoria), Claude (`MODEL_SMALL`, tool use) giudica ogni gruppo: `fix` (errore), `review` (da guardare, righe non preselezionate), `keep` (uso misto legittimo, nascosto di default). I numeri vengono sempre dal codice. Senza `ANTHROPIC_API_KEY` i gruppi arrivano senza giudizio. La correzione (`useReassignCategory`) sposta le righe selezionate nella categoria scelta e azzera la sottocategoria. "Va bene così" ignora il gruppo in `localStorage` per esercente + dominante.
 
 ## Lista transazioni: colori per giorno e possibili doppioni
 

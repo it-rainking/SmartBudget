@@ -10,6 +10,7 @@ import { useExpenseCategories, useIncomeCategories, useSavingCategories } from '
 import { useSettings } from '@/hooks/useSettings'
 import { classNames, formatDate, getLocalDateString, getPaymentMethods } from '@/lib/utils'
 import type { TransactionType } from '@/types'
+import { CategoryHint } from '@/components/CategoryHint'
 
 type QuickType = Exclude<TransactionType, 'debt'>
 
@@ -241,6 +242,13 @@ export function QuickAddSheet({ onClose }: QuickAddSheetProps) {
           placeholder="Descrizione (facoltativa)"
           aria-label="Descrizione"
           className="w-full px-3 py-2.5 rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-700 text-zinc-900 dark:text-white text-sm"
+        />
+        <CategoryHint
+          type={type}
+          description={description}
+          categoryId={categoryId}
+          categories={categories}
+          onPick={setCategoryId}
         />
 
         <div className="flex flex-wrap gap-2">
