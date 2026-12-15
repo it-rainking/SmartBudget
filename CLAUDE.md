@@ -13,7 +13,7 @@ Pubbliche: `/login`, `/signup`, `/recupera-password`, `/aggiorna-password`, `/au
 Protette (middleware → `/login`): `/onboarding`, `/dashboard/mensile`, `/dashboard/annuale`, `/transazioni`, `/spese-ricorrenti`, `/obiettivi`, `/investimenti`, `/fondo-pensione`, `/istruzioni`, `/settings`.
 Codice mantenuto ma **non linkate in sidebar**: `/budget`, `/fatture`, `/debiti`.
 
-API (`src/app/api/`): `account/delete`, `notifications/{send,process,test}`, `ai/{categorize,insights,simplify-categories}`, `investments/{import,summary,tickers}`, `cron/prices`, `health` (espone `commit_short`).
+API (`src/app/api/`): `account/delete`, `notifications/{send,process,test}`, `ai/{categorize,insights,simplify-categories,category-drift}`, `investments/{import,summary,tickers}`, `cron/prices`, `health` (espone `commit_short`).
 Il middleware (`src/middleware.ts`) rinnova la sessione con `getClaims()`, non gira su `/api/*` (ogni route verifica l'utente) né sugli statici.
 
 ## Database (Supabase)
@@ -36,7 +36,7 @@ src/hooks/      un hook React Query per dominio (useTransactions, useRecurringEx
 src/lib/        supabase(.ts|-server.ts), utils, kakebo, duplicates, installments, pension/, investments/, prices/,
                 import/ (estratti Fineco/Revolut: parser, regole, doppioni), ai/ (facts.ts: fatti calcolati per /api/ai/insights; claude.ts: client Anthropic con tool use)
 src/types/      database.ts (Supabase), index.ts (dominio), investments.ts
-tests/          vitest: investments, installments, duplicates, kakebo, pension, import
+tests/          vitest: investments, installments, duplicates, kakebo, pension, import, ai, categories
 ```
 
 ## Convenzioni
@@ -65,6 +65,7 @@ tests/          vitest: investments, installments, duplicates, kakebo, pension, 
 - **Import CSV/OFX**: categorie risolte per nome case-insensitive; senza match → "Non categorizzato" (spese) o badge ⚠️ in anteprima.
 - **Import estratti Fineco/Revolut** (`src/lib/import/`): regole di scarto (giroconti, addebito carta, compravendita titoli) e doppioni via `external_id` (UNIQUE `user_id, external_id`, migrazione `migrate_import_source.sql`); CSV Revolut salvato da Excel = importi ×100, corretti e verificati sulla catena dei saldi.
 - **AI**: il codice calcola i fatti (`src/lib/ai/facts.ts`, testati), Claude li sceglie e li formula (tool use, mai numeri inventati). Le route leggono i dati da sé (il client invia solo mese/anno). Modelli: `ANTHROPIC_MODEL` (default Sonnet 5.5), `ANTHROPIC_MODEL_SMALL` (categorize, default Haiku 5.5). `categorize` risolve prima dallo storico dell'utente.
+- **Coerenza categorie** (`src/lib/categoryConsistency.ts`, testata): ex ante `CategoryHint` nei form (storico, niente AI); ex post `CategoryDriftPanel` in Impostazioni + `/api/ai/category-drift` (gruppi calcolati dal codice, Claude giudica fix/review/keep). Dettagli in `docs/ARCHITETTURA.md`.
 - **Fondo pensione**: logica pura in `src/lib/pension/compare.ts`; importi sempre in euro; dati COVIP in `src/lib/pension/data/*.json`.
 
 ## Agenti consigliati

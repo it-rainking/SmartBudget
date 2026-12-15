@@ -23,6 +23,7 @@ import { useSettings } from '@/hooks/useSettings'
 import { useSelectedMonth } from '@/hooks/useSelectedMonth'
 import { MonthSwitcher } from '@/components/MonthSwitcher'
 import { OPEN_FULL_FORM_EVENT } from '@/components/QuickAddSheet'
+import { CategoryHint } from '@/components/CategoryHint'
 import {
   formatCurrency,
   formatDate,
@@ -1230,6 +1231,14 @@ export default function TransazioniPage() {
                 onChange={(e) => setFormDescription(e.target.value)}
                 className="w-full px-4 py-3 rounded-lg border border-zinc-300 dark:border-zinc-600 bg-white dark:bg-zinc-700 text-zinc-900 dark:text-white"
                 placeholder="es. Spesa al supermercato"
+              />
+              <CategoryHint
+                type={formType}
+                description={formDescription}
+                categoryId={formCategoryId}
+                categories={getCategories()}
+                onPick={setFormCategoryId}
+                className="mt-2"
               />
             </div>
 

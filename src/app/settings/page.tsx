@@ -5,6 +5,7 @@ import { Sun, Moon, Monitor, Download, BarChart3, LogOut, Trash2, AlertTriangle,
 import { DEFAULT_PAYMENT_METHODS, getPaymentMethods } from '@/lib/utils'
 import { fetchAllRows } from '@/lib/supabaseFetchAll'
 import { AiCategorySuggestionsPanel } from '@/components/AiCategorySuggestionsPanel'
+import { CategoryDriftPanel } from '@/components/CategoryDriftPanel'
 import { SpendingGroupsPanel } from '@/components/SpendingGroupsPanel'
 import { useRouter } from 'next/navigation'
 import { DashboardLayout } from '@/components/DashboardLayout'
@@ -538,6 +539,9 @@ export default function SettingsPage() {
 
         {/* AI Ottimizzazione Categorie */}
         <AiCategorySuggestionsPanel />
+
+        {/* Coerenza delle categorie assegnate (esercenti in categorie diverse) */}
+        <CategoryDriftPanel />
 
         {/* GDPR / Export */}
         <div className="bg-white dark:bg-zinc-800 rounded-xl p-6 shadow-sm border border-zinc-100 dark:border-zinc-700">
