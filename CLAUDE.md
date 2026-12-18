@@ -5,7 +5,7 @@ Gestione finanze personali (privati, coppie, famiglie, autonomi). UI in italiano
 
 ## Stack
 
-Next.js 16.0.3 (App Router, Turbopack) · React 19.2 + Tailwind 4 · Supabase 2.84 (Postgres + Auth + RLS) · `@supabase/ssr` 0.7 · React Query 5.90 · Chart.js 4.5 + react-chartjs-2 5.3 · TypeScript strict · Vitest.
+Next.js 16 (App Router, Turbopack) · React 19.2 + Tailwind 4 · Supabase JS 2.x (Postgres + Auth + RLS) · `@supabase/ssr` · React Query 5 · Chart.js 4 + react-chartjs-2 5 · TypeScript strict · Vitest. Versioni esatte: `package.json`.
 
 ## Routing
 
@@ -24,7 +24,7 @@ RPC: `get_balance_flow_before(p_date)`, `create_default_categories(p_user_id)`, 
 Migrazioni in `supabase/` (`migrate_*.sql`, anche riflesse in `schema.sql`/`rls_policies.sql`).
 `supabase/check_and_fix_migrations.sql`: controlla e applica solo ciò che manca di tutte le migrazioni (tranne `migrate_dedupe_categories`), report finale; idempotente. Nuova migrazione → aggiungere lì i suoi controlli.
 
-**Supabase 2.84**: ogni tabella del tipo `Database` richiede `Relationships: []` (anche vuota); FK dichiarate con `foreignKeyName`, `columns`, `isOneToOne`, `referencedRelation`, `referencedColumns`; lo schema `public` deve avere `Views`, `Enums`, `CompositeTypes`.
+**Tipi Supabase (`src/types/database.ts`)**: ogni tabella del tipo `Database` richiede `Relationships: []` (anche vuota); FK dichiarate con `foreignKeyName`, `columns`, `isOneToOne`, `referencedRelation`, `referencedColumns`; lo schema `public` deve avere `Views`, `Enums`, `CompositeTypes`.
 
 ## Struttura
 
@@ -36,7 +36,7 @@ src/hooks/      un hook React Query per dominio (useTransactions, useRecurringEx
 src/lib/        supabase(.ts|-server.ts), utils, kakebo, duplicates, installments, pension/, investments/, prices/,
                 import/ (estratti Fineco/Revolut: parser, regole, doppioni), ai/ (facts.ts: fatti calcolati per /api/ai/insights; claude.ts: client Anthropic con tool use)
 src/types/      database.ts (Supabase), index.ts (dominio), investments.ts
-tests/          vitest: investments, installments, duplicates, kakebo, pension, import, ai, categories
+tests/          vitest: investments, installments, duplicates, kakebo, pension, import, ai, categories, recurring
 ```
 
 ## Convenzioni
@@ -87,5 +87,5 @@ tests/          vitest: investments, installments, duplicates, kakebo, pension, 
 
 ## Stato
 
-Phase 0–6 ✅ · 7 (UX/bug fix) 🔄 · 8 (notifiche email/Telegram) 🔄 · 9 (OFX + AI) 📋 · 10 (i18n, multi-account) 🔮 · 11 (investimenti) 🔄 richiede setup manuale (`docs/investimenti-setup.md`).
+Phase 0–6 ✅ · 7 (UX/bug fix) 🔄 · 8 (notifiche email/Telegram) 🔄 · 9 (OFX + AI) 🔄 · 10 (i18n, multi-account) 🔮 · 11 (investimenti) 🔄 richiede setup manuale (`docs/investimenti-setup.md`).
 Bug noto: dismiss delle notifiche computed non persiste al refresh. Backlog: aggregazione annuale lato SQL (`useAnnualData.ts`).
