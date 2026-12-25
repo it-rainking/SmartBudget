@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { fetchAllRows } from '@/lib/supabaseFetchAll'
 import { clampDayInMonth, getMonthDateRange } from '@/lib/utils'
 import { groupRecurringCandidates, CANDIDATE_MIN_MONTHS } from '@/lib/recurring/detectCandidates'
 import type { RecurringCandidateGroup } from '@/lib/recurring/detectCandidates'
@@ -265,16 +266,19 @@ export function useDetectRecurringCandidates() {
       const { data: user } = await supabase.auth.getUser()
       if (!user.user) return []
 
-      const { data: transactions, error } = await supabase
-        .from('transactions')
-        .select('id, category_id, amount, date, description, payment_method, is_recurring, is_exceptional, installment_plan_id')
-        .eq('user_id', user.user.id)
-        .eq('type', 'expense')
-        .is('recurring_expense_id', null)
-        .order('date', { ascending: true })
-
-      if (error) throw error
-      if (!transactions || transactions.length === 0) return []
+      const userId = user.user.id
+      const transactions = await fetchAllRows((from, to) =>
+        supabase
+          .from('transactions')
+          .select('id, category_id, amount, date, description, payment_method, is_recurring, is_exceptional, installment_plan_id')
+          .eq('user_id', userId)
+          .eq('type', 'expense')
+          .is('recurring_expense_id', null)
+          .order('date', { ascending: true })
+          .order('id')
+          .range(from, to)
+      )
+      if (transactions.length === 0) return []
 
       return groupRecurringCandidates(transactions)
     },

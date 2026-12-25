@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { getLocalDateString, getMonthDateRange, installmentDates, splitInstallments, PAYPAL_INSTALLMENT_COUNT } from '@/lib/utils'
 import type { Transaction, TransactionFormData } from '@/types'
+import { fetchAllRows } from '@/lib/supabaseFetchAll'
 import { comparisonDay, historyCutoff, referenceIncome, resolveMonthIncome } from '@/lib/finance/monthly'
 import type { PlanExpense } from '@/lib/kakebo'
 
@@ -284,23 +285,22 @@ export function useDeleteInstallmentPlan() {
 /**
  * Somma con segno (entrate +, il resto −) di tutte le transazioni con data
  * precedente a `date`. Usa la funzione SQL `get_balance_flow_before`; se la
- * migrazione non è ancora stata eseguita ripiega sulla lettura delle righe,
- * sommate qui (più lenta e limitata alle prime 1000 righe dall'API).
+ * migrazione non è ancora stata eseguita ripiega sulla lettura di tutte le
+ * righe, sommate qui (più lenta).
  */
-async function fetchBalanceFlowBefore(date: string): Promise<{ flow: number; error: Error | null }> {
+async function fetchBalanceFlowBefore(date: string): Promise<number> {
   const rpc = await supabase.rpc('get_balance_flow_before', { p_date: date })
-  if (!rpc.error) return { flow: Number(rpc.data ?? 0), error: null }
+  if (!rpc.error) return Number(rpc.data ?? 0)
 
-  const { data, error } = await supabase
-    .from('transactions')
-    .select('type, amount')
-    .lt('date', date)
-  if (error) return { flow: 0, error }
-  const flow = (data ?? []).reduce(
-    (sum, t) => sum + (t.type === 'income' ? Number(t.amount) : -Number(t.amount)),
-    0,
+  const rows = await fetchAllRows((from, to) =>
+    supabase
+      .from('transactions')
+      .select('type, amount')
+      .lt('date', date)
+      .order('id')
+      .range(from, to)
   )
-  return { flow, error: null }
+  return rows.reduce((sum, t) => sum + (t.type === 'income' ? Number(t.amount) : -Number(t.amount)), 0)
 }
 
 export function useMonthlyKPIs(month?: number, year?: number) {
@@ -334,27 +334,41 @@ export function useMonthlyKPIs(month?: number, year?: number) {
   return useQuery({
     queryKey: ['monthly_kpis', { month: m, year: y }],
     queryFn: async () => {
-      const [curr, prev, hist, prior, settingsRes] = await Promise.all([
-        supabase
-          .from('transactions')
-          // '*' e non un elenco di colonne: se il DB non ha ancora una migrazione
-          // (es. recurring_expense_id), un nome esplicito farebbe fallire
-          // l'intera query e la dashboard mostrerebbe tutto a zero.
-          .select('*')
-          .gte('date', startDate)
-          .lte('date', endDate),
-        supabase
-          .from('transactions')
-          .select('type, amount, is_exceptional, date')
-          .gte('date', prevStart)
-          .lte('date', prevEnd),
-        supabase
-          .from('transactions')
-          .select('date, amount')
-          .eq('type', 'income')
-          .eq('is_exceptional', false)
-          .gte('date', histStart)
-          .lte('date', prevEnd),
+      // Se una sola lettura fallisce, fallisce tutto: con dati parziali i
+      // totali sembrerebbero veri. La pagina mostra un errore con "Riprova".
+      const [curr, prev, hist, flowBefore, settingsRes] = await Promise.all([
+        fetchAllRows((from, to) =>
+          supabase
+            .from('transactions')
+            // '*' e non un elenco di colonne: se il DB non ha ancora una
+            // migrazione (es. recurring_expense_id), un nome esplicito farebbe
+            // fallire l'intera query.
+            .select('*')
+            .gte('date', startDate)
+            .lte('date', endDate)
+            .order('id')
+            .range(from, to)
+        ),
+        fetchAllRows((from, to) =>
+          supabase
+            .from('transactions')
+            .select('type, amount, is_exceptional, date')
+            .gte('date', prevStart)
+            .lte('date', prevEnd)
+            .order('id')
+            .range(from, to)
+        ),
+        fetchAllRows((from, to) =>
+          supabase
+            .from('transactions')
+            .select('date, amount')
+            .eq('type', 'income')
+            .eq('is_exceptional', false)
+            .gte('date', histStart)
+            .lte('date', prevEnd)
+            .order('id')
+            .range(from, to)
+        ),
         // Flusso netto di tutto lo storico precedente al mese, base del
         // saldo disponibile: sommato nel DB (migrate_performance.sql).
         fetchBalanceFlowBefore(startDate),
@@ -363,11 +377,7 @@ export function useMonthlyKPIs(month?: number, year?: number) {
           .select('initial_balance')
           .maybeSingle(),
       ])
-
-      if (curr.error) throw curr.error
-      if (hist.error) throw hist.error
-      // Un errore qui falserebbe il saldo disponibile invece di lasciarlo vuoto
-      if (prior.error) throw prior.error
+      if (settingsRes.error) throw settingsRes.error
 
       const categoryBreakdown: Record<string, number> = {}
       const exceptionalByCategory: Record<string, number> = {}
@@ -420,7 +430,7 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         expenseRows: [] as PlanExpense[],
       }
 
-      curr.data?.forEach((t) => {
+      curr.forEach((t) => {
         const amt = Number(t.amount)
         const exceptional = !!t.is_exceptional
         switch (t.type) {
@@ -464,7 +474,7 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         }
       })
 
-      prev.data?.forEach((t) => {
+      prev.forEach((t) => {
         if (t.type !== 'expense') return
         const amt = Number(t.amount)
         if (t.is_exceptional) kpis.prevMonthExceptionalExpenses += amt
@@ -477,7 +487,7 @@ export function useMonthlyKPIs(month?: number, year?: number) {
       // Entrate del mese: registrate, oppure l'entrata tipica dei mesi chiusi
       // finché lo stipendio non è arrivato. Regole in src/lib/finance/monthly.ts.
       const monthKey = startDate.slice(0, 7)
-      kpis.projectedIncome = referenceIncome(hist.data ?? [], historyCutoff(monthKey, today))
+      kpis.projectedIncome = referenceIncome(hist, historyCutoff(monthKey, today))
       const resolved = resolveMonthIncome(
         {
           ordinaryIncome: kpis.ordinaryIncome,
@@ -510,12 +520,12 @@ export function useMonthlyKPIs(month?: number, year?: number) {
       // mostrerebbe denaro non ancora incassato.
       const signedFlow = (type: string, amount: number) => (type === 'income' ? amount : -amount)
 
-      const openingBalance = Number(settingsRes.data?.initial_balance ?? 0) + prior.flow
+      const openingBalance = Number(settingsRes.data?.initial_balance ?? 0) + flowBefore
 
       // Il giorno si estrae dalla stringa 'YYYY-MM-DD': new Date() sposterebbe
       // la data di un giorno nei fusi a offset positivo.
       const dailyNet: number[] = new Array(daysInMonth).fill(0)
-      curr.data?.forEach((t) => {
+      curr.forEach((t) => {
         const day = Number(t.date.slice(8, 10))
         if (day >= 1 && day <= daysInMonth) {
           dailyNet[day - 1] += signedFlow(t.type, Number(t.amount))

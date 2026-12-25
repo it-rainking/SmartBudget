@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { ChevronLeft, ChevronRight, TrendingUp, TrendingDown, PiggyBank, Wallet, Trophy, AlertTriangle, ArrowUpCircle, ArrowDownCircle } from 'lucide-react'
 import { Line, Bar } from '@/components/charts/LazyCharts'
 import { DashboardLayout } from '@/components/DashboardLayout'
+import { LoadError } from '@/components/ui'
 import { useAnnualData, type MonthlyAnnualData } from '@/hooks/useAnnualData'
 import { useSettings } from '@/hooks/useSettings'
 import { describeChange } from '@/lib/finance/monthly'
@@ -20,8 +21,13 @@ export default function DashboardAnnualePage() {
   // I grafici e i confronti mostrano di default l'andamento ordinario:
   // i movimenti marcati come eccezionali distorcono la lettura del trend.
   const [excludeExceptional, setExcludeExceptional] = useState(true)
-  const { data, isLoading } = useAnnualData(year)
-  const { data: prevData } = useAnnualData(year - 1)
+  const yearQuery = useAnnualData(year)
+  const { data, isLoading } = yearQuery
+  const prevQuery = useAnnualData(year - 1)
+  const { data: prevData } = prevQuery
+  // Senza dati (errore o offline) si mostra un avviso, mai una pagina di zeri
+  const failed = !isLoading && !data
+  const incomplete = yearQuery.isError || prevQuery.isError
   const { data: settings } = useSettings()
 
   const currency = settings?.currency || 'EUR'
@@ -128,6 +134,17 @@ export default function DashboardAnnualePage() {
           </div>
         </div>
 
+        {(failed || incomplete) && (
+          <LoadError
+            title={failed ? `Non riesco a caricare i dati del ${year}` : 'Alcuni dati potrebbero essere incompleti o non aggiornati'}
+            description={failed
+              ? 'I tuoi movimenti non sono stati modificati. Controlla la connessione e riprova.'
+              : 'Una parte delle informazioni non si è caricata.'}
+            onRetry={() => { if (failed || yearQuery.isError) yearQuery.refetch(); if (prevQuery.isError) prevQuery.refetch() }}
+          />
+        )}
+
+        {!failed && <>
         {/* Annual KPI cards */}
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {[
@@ -348,6 +365,7 @@ export default function DashboardAnnualePage() {
             <p className="text-zinc-500 dark:text-zinc-400 text-sm">Aggiungi transazioni per vedere le statistiche annuali</p>
           </div>
         )}
+        </>}
 
       </div>
     </DashboardLayout>

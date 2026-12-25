@@ -4,7 +4,7 @@ import { useMemo, useState } from 'react'
 import { BarChart3, Zap } from 'lucide-react'
 import { DashboardLayout } from '@/components/DashboardLayout'
 import { MonthSwitcher } from '@/components/MonthSwitcher'
-import { Card, EmptyState, KpiTile } from '@/components/ui'
+import { Card, EmptyState, KpiTile, LoadError } from '@/components/ui'
 import { BalanceHero } from '@/components/dashboard/BalanceHero'
 import { CategoryBreakdownSection, type CategoryTotal } from '@/components/dashboard/CategoryBreakdownSection'
 import { IncomeSplitSection } from '@/components/dashboard/IncomeSplitSection'
@@ -38,11 +38,21 @@ export default function DashboardMensilePage() {
   const { month: selectedMonth, year: selectedYear, isCurrentMonth, goToPrevMonth, goToNextMonth } = useSelectedMonth()
   const swipeHandlers = useHorizontalSwipe(goToPrevMonth, () => { if (!isCurrentMonth) goToNextMonth() })
 
-  const { data: kpis, isLoading } = useMonthlyKPIs(selectedMonth, selectedYear)
-  const { data: expenseCategories } = useExpenseCategories()
+  const kpisQuery = useMonthlyKPIs(selectedMonth, selectedYear)
+  const { data: kpis, isLoading } = kpisQuery
+  const categoriesQuery = useExpenseCategories()
+  const { data: expenseCategories } = categoriesQuery
   const { data: settings } = useSettings()
-  const { data: installmentPlans } = useInstallmentPlans(selectedMonth, selectedYear)
-  const { data: recurringModels } = useRecurringExpenses()
+  const installmentsQuery = useInstallmentPlans(selectedMonth, selectedYear)
+  const { data: installmentPlans } = installmentsQuery
+  const recurringQuery = useRecurringExpenses()
+  const { data: recurringModels } = recurringQuery
+
+  // Senza i dati del mese (errore, oppure offline: React Query resta in pausa
+  // senza segnalare errori) si mostra un avviso, mai una pagina di zeri.
+  const failed = !isLoading && !kpis
+  // Dati secondari mancanti o aggiornamento fallito: la pagina resta, con un avviso
+  const incompleteQueries = [kpisQuery, categoriesQuery, installmentsQuery, recurringQuery].filter((q) => q.isError)
 
   const currency = settings?.currency || 'EUR'
   const fmt = (n: number) => formatCurrency(n, currency)
@@ -129,6 +139,22 @@ export default function DashboardMensilePage() {
           <MonthSwitcher />
         </div>
 
+        {failed && (
+          <LoadError
+            title="Non riesco a caricare i dati del mese"
+            description="I tuoi movimenti non sono stati modificati. Controlla la connessione e riprova."
+            onRetry={() => { kpisQuery.refetch(); incompleteQueries.forEach((q) => q.refetch()) }}
+          />
+        )}
+        {!failed && incompleteQueries.length > 0 && (
+          <LoadError
+            title="Alcuni dati potrebbero essere incompleti o non aggiornati"
+            description="Una parte delle informazioni non si è caricata."
+            onRetry={() => incompleteQueries.forEach((q) => q.refetch())}
+          />
+        )}
+
+        {!failed && <>
         {/* 1-2. Saldo disponibile + entrate / spese / risparmi */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-6">
           <BalanceHero
@@ -278,6 +304,7 @@ export default function DashboardMensilePage() {
             />
           </Card>
         )}
+        </>}
       </div>
 
       {detailCategory && (

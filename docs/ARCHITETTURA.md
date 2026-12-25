@@ -107,7 +107,7 @@ Tutte le tabelle usano RLS con policy `user_id = auth.uid()`.
 ```sql
 get_balance_flow_before(p_date date)
 ```
-Flusso netto (entrate +, il resto −) di tutte le transazioni prima di `p_date`, base del saldo disponibile in `useMonthlyKPIs`. `SECURITY INVOKER`, quindi sotto RLS. Senza migrazione (`supabase/migrate_performance.sql`) il client ripiega sulla somma delle righe, limitata a 1000 dall'API. La stessa migrazione riscrive le policy RLS con `(SELECT auth.uid())`, valutato una volta per query invece che per riga.
+Flusso netto (entrate +, il resto −) di tutte le transazioni prima di `p_date`, base del saldo disponibile in `useMonthlyKPIs`. `SECURITY INVOKER`, quindi sotto RLS. Senza migrazione (`supabase/migrate_performance.sql`) il client ripiega sulla somma di tutte le righe, lette a pagine da 1000 (`fetchAllRows`). La stessa migrazione riscrive le policy RLS con `(SELECT auth.uid())`, valutato una volta per query invece che per riga.
 
 ```sql
 create_default_categories(p_user_id uuid)
@@ -353,6 +353,12 @@ Due concetti distinti in `useMonthlyKPIs`, da non confondere:
 - *AI*: `buildFacts` usa le stesse entrate e la stessa formula del portamonete (`incomeHistory` = 12 mesi, come la dashboard). Se le entrate mancano e non sono stimabili, niente fatto sul budget (`context.incomeMissing`). La proiezione comprende le spese già registrate con data futura.
 
 `dailyBalances` è la curva giorno per giorno del mese selezionato; nel mese corrente la pagina la tronca a oggi per non far sembrare una previsione la linea piatta fino a fine mese.
+
+### Dati non caricati
+
+Uno zero deve voler dire zero. Se una lettura di `useMonthlyKPIs` fallisce (compreso `settings.initial_balance`) fallisce tutta la query, e le dashboard mostrano `LoadError` con "Riprova". Stessa cosa offline, dove React Query resta in pausa senza `isError`: il controllo è "non sta caricando e non ha dati". Categorie, rate e ricorrenti sono secondarie: se mancano, la pagina resta con un avviso.
+
+`/settings` e `/onboarding` non mostrano form finché le impostazioni non sono lette: partirebbero dai valori predefiniti e salvando azzererebbero il saldo iniziale. `settings === undefined` = non lette, `null` = riga assente.
 
 ### Portamonete del mese (metodo Kakebo)
 
