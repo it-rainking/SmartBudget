@@ -36,7 +36,7 @@ src/hooks/      un hook React Query per dominio (useTransactions, useRecurringEx
 src/lib/        supabase(.ts|-server.ts), utils, kakebo, duplicates, installments, pension/, investments/, prices/,
                 import/ (estratti Fineco/Revolut: parser, regole, doppioni), ai/ (facts.ts: fatti calcolati per /api/ai/insights; claude.ts: client Anthropic con tool use)
 src/types/      database.ts (Supabase), index.ts (dominio), investments.ts
-tests/          vitest: finance, supabase, investments, installments, duplicates, kakebo, pension, import, ai, categories
+tests/          vitest: finance, supabase, investments, installments, duplicates, kakebo, pension, import, ai, categories, goals
 ```
 
 ## Convenzioni
@@ -63,7 +63,8 @@ tests/          vitest: finance, supabase, investments, installments, duplicates
 - **Rate PayPal**: ogni rata è una normale riga in `transactions` (stesso `installment_plan_id`); "addebitata" = `date <= oggi`, calcolato lato client. Il numero di rate viene da `installment_count`.
 - **Spese ricorrenti**: modello in `recurring_expenses`; le occorrenze sono righe `transactions` con `recurring_expense_id`. Generazione idempotente (`useEnsureCurrentMonthRecurring`, backfill fino a 24 mesi). Eliminare un modello non tocca lo storico.
 - **Portamonete Kakebo**: logica pura in `src/lib/kakebo.ts` (budget variabile = entrate − fisse − risparmi − debiti).
-- **Investimenti**: controvalore = `quantità × prezzo / price_divisor`; prezzo con precedenza `market` > `manual` > `cost`; posizioni in valuta senza cambio **escluse** dai totali, mai sommare valute diverse. `holdings` sostituite integralmente a ogni import CSV.
+- **Investimenti**: controvalore = `quantità × prezzo / price_divisor`; prezzo con precedenza `market` > `manual` > `cost`; posizioni in valuta senza cambio **escluse** dai totali, mai sommare valute diverse. Prezzo convertito dalla valuta di quotazione (anche pence) a quella della posizione; tutto in `src/lib/investments/summary.ts` (testata). `holdings` sostituite integralmente a ogni import CSV.
+- **Obiettivi**: percentuale (per difetto), scadenza e progresso complessivo solo da `src/lib/goals.ts` (testata).
 - **Invoice status**: `overdue` calcolato lato client (`applyDynamicStatus`).
 - **Import CSV/OFX**: categorie risolte per nome case-insensitive; senza match → "Non categorizzato" (spese) o badge ⚠️ in anteprima.
 - **Import estratti Fineco/Revolut** (`src/lib/import/`): regole di scarto (giroconti, addebito carta, compravendita titoli) e doppioni via `external_id` (UNIQUE `user_id, external_id`, migrazione `migrate_import_source.sql`); CSV Revolut salvato da Excel = importi ×100, corretti e verificati sulla catena dei saldi.

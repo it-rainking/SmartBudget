@@ -117,9 +117,13 @@ Chiamata durante l'onboarding per creare le categorie default dell'utente.
 ```sql
 get_investment_summary(p_user_id uuid)
 ```
-Join holdings↔assets↔ultimo price_snapshot (LATERAL) in una sola query; usata da `GET /api/investments/summary` che calcola market_value/P&L/pesi lato TypeScript.
+Join holdings↔assets↔ultimo price_snapshot (LATERAL) in una sola query; usata da `GET /api/investments/summary` che calcola market_value/P&L/pesi con `buildInvestmentSummary` (`src/lib/investments/summary.ts`, testata).
 
 **Valute**: le posizioni in valuta diversa da `settings.currency` vengono convertite prima di entrare nei totali, usando i cambi che il cron prezzi salva in `fx_rates` (stesse due sorgenti dei prezzi: `CURRENCY:USDEUR` sul Sheet ponte, `USDEUR=X` su Yahoo). Ogni `InvestmentPosition` porta i valori nella propria valuta più `fx_rate`/`market_value_base`/`cost_base`/`pnl_abs_base`; totali, pesi e ripartizione per classe sono calcolati sui valori convertiti. Se il cambio di una valuta manca, `fx_rate` è `null`, quelle posizioni restano **fuori** dai totali (peso 0%) e la valuta finisce in `InvestmentSummary.unconverted_currencies`, che la pagina segnala — mai una somma di valute diverse. `base_currency` è la valuta dei totali, `fx_as_of` la data del cambio più vecchio usato. Migrazione DB: `supabase/migrate_investments_fx.sql`.
+
+**Valuta di quotazione**: può essere diversa da quella della posizione (stesso ISIN a Milano in euro e a Londra in pence). La valuta sta in `price_snapshots.currency`, che la funzione SQL non restituisce: la route rilegge le stesse righe. Il prezzo viene riportato nella valuta della posizione (quella del carico) prima di calcolare controvalore e P&L; `parseQuoteCurrency` riconosce i centesimi (`GBp`/`GBX`, `ZAc`, `ILA`). Senza cambio il prezzo di mercato non si usa (manuale o costo) e la valuta finisce in `unconverted_price_currencies`. Le quotazioni in percentuale del nominale non si convertono. Il cron scarica i cambi dopo le quotazioni, comprese le loro valute; se la fonte non dice la valuta si assume quella della posizione.
+
+**Variazione giornaliera** (`dailyChange`): `change_pct` è riferita alla chiusura precedente, quindi guadagno = valore − valore / (1 + %). Contano solo le quotazioni entro 24 ore dalla più recente; `covered_positions` dice quante sono. `null` = nessuna quotazione, mai 0.
 
 **Sorgenti prezzi**: il Sheet ponte è opzionale (senza `GSHEET_ID` il cron risponde con `sheet_error` e prosegue). Yahoo ha due canali in cascata: `quote` di `yahoo-finance2`, che dipende da un flusso cookie + crumb, e — quando quello non risponde — l'endpoint `chart`, che ne fa a meno (`src/lib/prices/yahooChart.ts`). Entrambi loggano con prefisso `[yahoo]` / `[yahoo:chart]`, successi di chart compresi: è così che si capisce quale canale ha servito un giro del cron.
 
@@ -497,6 +501,15 @@ Sistema separato dal semplice toggle "ricorrente" del form transazioni: qui una 
 - **Ordine di salvataggio dal form transazioni**: la transazione viene inserita per prima; il modello ricorrente (opzione "crea nuovo modello" o checkbox) viene creato dopo e collegato con un update di `recurring_expense_id`. Se la creazione del modello fallisce, la spesa resta salvata e il toast riporta il messaggio d'errore reale — il salvataggio della transazione non dipende mai dall'operazione accessoria sul pannello.
 - Eliminare un modello non tocca le occorrenze già generate: `transactions.recurring_expense_id` passa a `NULL` (`ON DELETE SET NULL`), la transazione resta nello storico ma smette di ricevere nuove occorrenze.
 - Migrazione DB: `supabase/migrate_recurring_expenses.sql` (anche in `schema.sql`/`rls_policies.sql` per i nuovi progetti).
+
+## Obiettivi (`/obiettivi`)
+
+Regole in `src/lib/goals.ts` (testate in `tests/goals/`), usate da pagina, notifiche in-app e cron.
+
+- **Percentuale** per difetto: 100% solo a target raggiunto, "<1%" se appena iniziato.
+- **Progresso complessivo**: ogni obiettivo conta al massimo per il proprio target.
+- **Scadenza**: il giorno indicato è ancora utile. `monthsLeft` conta i versamenti mensili rimasti, il primo subito.
+- **Completamento**: automatico quando il versato raggiunge il target, anche modificando gli importi; se il target sale oltre il versato l'obiettivo si riapre.
 
 ## Confronto fondo pensione (`/fondo-pensione`)
 

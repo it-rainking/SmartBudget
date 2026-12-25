@@ -5,6 +5,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { useInvoices } from '@/hooks/useInvoices'
 import { useGoals } from '@/hooks/useGoals'
+import { goalPercent, isGoalReached } from '@/lib/goals'
 import { useMonthlyKPIs } from '@/hooks/useTransactions'
 import { useMonthlyBudget } from '@/hooks/useBudget'
 import { useSettings } from '@/hooks/useSettings'
@@ -65,14 +66,13 @@ export function useNotifications() {
 
     // Obiettivi quasi completati (>= 90%)
     goals?.filter(g => !g.is_completed).forEach(g => {
-      const pct = g.target_amount > 0 ? g.current_amount / g.target_amount : 0
-      if (pct >= 0.9) {
+      if (goalPercent(g) >= 90) {
         items.push({
           id: `goal-near-${g.id}`,
           type: 'success',
           icon: '🏆',
-          title: 'Obiettivo quasi raggiunto!',
-          body: `${g.name} — ${Math.round(pct * 100)}% completato`,
+          title: isGoalReached(g) ? 'Obiettivo raggiunto!' : 'Obiettivo quasi raggiunto!',
+          body: `${g.name}: ${goalPercent(g)}% completato`,
         })
       }
     })

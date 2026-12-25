@@ -91,12 +91,12 @@ describe('parseChartResponse', () => {
     expect(parseChartResponse(chartJson({ regularMarketPrice: 50, chartPreviousClose: 0 }))).toEqual({
       price: 50,
       changePct: null,
-      currency: 'EUR',
+      currency: null,
     })
   })
 
-  it('usa EUR quando la valuta manca', () => {
-    expect(parseChartResponse(chartJson({ regularMarketPrice: 50 }))?.currency).toBe('EUR')
+  it('lascia null la valuta che la fonte non dice: la decide chi conosce la posizione', () => {
+    expect(parseChartResponse(chartJson({ regularMarketPrice: 50 }))?.currency).toBeNull()
   })
 
   it('ritorna null su risposte senza prezzo utilizzabile', () => {

@@ -1,7 +1,8 @@
 export interface PriceQuote {
   price: number
   changePct: number | null
-  currency: string
+  /** Come la scrive la fonte ("GBp" = pence); null se la fonte non la dice */
+  currency: string | null
 }
 
 export interface PriceProvider {
