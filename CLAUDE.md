@@ -57,7 +57,8 @@ tests/          vitest: finance, supabase, investments, installments, duplicates
 
 - **Eccezionali** (`is_exceptional`): contano nei totali reali, **esclusi** da trend/medie/budget/alert/insight AI (serie `ordinary*`).
 - **Entrate del mese e percentuali** (`src/lib/finance/monthly.ts`, testata): base unica `effectiveIncome`. Stima (mediana dei mesi chiusi) solo nel mese in corso/futuro con entrate < 80% del tipico; quote `null` → "—" se le entrate sono < 10% delle uscite. Variazioni sempre con `describeChange`. Mai calcolare percentuali su entrate o mese precedente nei componenti.
-- **Saldo netto vs disponibile**: `balance` = flusso del mese (può usare stime di stipendio); `openingBalance/closingBalance/dailyBalances` = stock reale da `initial_balance`, **mai** basato su stime.
+- **Saldo netto vs disponibile**: `balance` = flusso del mese (può usare stime di stipendio); `openingBalance/dailyBalances` = stock reale da `initial_balance`, **mai** basato su stime. Nel mese corrente si ferma a oggi; i movimenti con data futura vanno in "previsto a fine mese" (`balanceSnapshot`).
+- **Spese per categoria**: `categoryTotals`, la somma delle voci è sempre il totale spese. `useAllExpenseCategories` per leggere lo storico, `useExpenseCategories` (solo attive) per i form.
 - **Rate PayPal**: ogni rata è una normale riga in `transactions` (stesso `installment_plan_id`); "addebitata" = `date <= oggi`, calcolato lato client. Il numero di rate viene da `installment_count`.
 - **Spese ricorrenti**: modello in `recurring_expenses`; le occorrenze sono righe `transactions` con `recurring_expense_id`. Generazione idempotente (`useEnsureCurrentMonthRecurring`, backfill fino a 24 mesi). Eliminare un modello non tocca lo storico.
 - **Portamonete Kakebo**: logica pura in `src/lib/kakebo.ts` (budget variabile = entrate − fisse − risparmi − debiti).

@@ -200,10 +200,10 @@ export function useGenerateRecurringBackfill() {
   })
 }
 
-// Occorrenze di spese ricorrenti già generate (righe in `transactions` con
-// recurring_expense_id valorizzato) che cadono nel mese richiesto. Usata dal
-// box "Spese ricorrenti" della dashboard mensile, accanto al riepilogo rate
-// PayPal: stesso pattern, diversa fonte (modelli invece che piani di rate).
+// Spese ricorrenti del mese: quelle collegate a un modello e quelle segnate
+// "ricorrente" a mano. Sono le stesse che il portamonete conta come uscite
+// fisse (expenseGroup in src/lib/kakebo.ts), rate escluse perché hanno il loro
+// riquadro.
 export interface RecurringOccurrence {
   id: string
   recurringExpenseId: string | null
@@ -224,7 +224,8 @@ export function useRecurringExpensesInMonth(month: number, year: number) {
         .from('transactions')
         .select('id, amount, date, description, recurring_expense_id, category:expense_categories(icon), recurring_expense:recurring_expenses(name, is_active)')
         .eq('type', 'expense')
-        .not('recurring_expense_id', 'is', null)
+        .or('recurring_expense_id.not.is.null,is_recurring.is.true')
+        .is('installment_plan_id', null)
         .gte('date', startDate)
         .lte('date', endDate)
         .order('date', { ascending: true })

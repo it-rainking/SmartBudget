@@ -28,13 +28,14 @@ export function useTransactions(filters?: TransactionFilters) {
 
   return useQuery({
     queryKey: ['transactions', { month, year, ...filters }],
-    queryFn: async () => {
+    queryFn: () => fetchAllRows<Transaction>((from, to) => {
       let query = supabase
         .from('transactions')
         .select('*')
         .gte('date', startDate)
         .lte('date', endDate)
         .order('date', { ascending: false })
+        .order('id')
 
       if (filters?.type) {
         query = query.eq('type', filters.type)
@@ -52,11 +53,8 @@ export function useTransactions(filters?: TransactionFilters) {
         query = query.eq('is_exceptional', filters.exceptional === 'only')
       }
 
-      const { data, error } = await query
-
-      if (error) throw error
-      return data as Transaction[]
-    },
+      return query.range(from, to) as unknown as PromiseLike<{ data: Transaction[] | null; error: unknown }>
+    }),
   })
 }
 
@@ -85,6 +83,7 @@ export function useCreateTransaction() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
 }
@@ -130,6 +129,7 @@ export function useCreateInstallmentPlan() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
 }
@@ -210,6 +210,7 @@ export function useConvertToInstallmentPlan() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
 }
@@ -234,6 +235,7 @@ export function useUpdateTransaction() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
 }
@@ -255,6 +257,7 @@ export function useDeleteTransaction() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
 }
@@ -277,6 +280,7 @@ export function useDeleteInstallmentPlan() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
 }
@@ -379,9 +383,6 @@ export function useMonthlyKPIs(month?: number, year?: number) {
       ])
       if (settingsRes.error) throw settingsRes.error
 
-      const categoryBreakdown: Record<string, number> = {}
-      const exceptionalByCategory: Record<string, number> = {}
-
       const kpis = {
         // Totali reali: includono anche i movimenti eccezionali
         totalIncome: 0,
@@ -411,9 +412,6 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         ordinaryExpensesToDate: 0,
         prevMonthExpensesToDate: 0,
         dailyAverage: 0,
-        topCategoryId: null as string | null,
-        categoryBreakdown,
-        exceptionalByCategory,
         // Entrata mensile tipica (0 = storico assente o irregolare)
         projectedIncome: 0,
         // Entrate usate per saldo netto, portamonete e percentuali
@@ -423,10 +421,9 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         // mese, più la curva giorno per giorno. Concetto distinto da `balance`
         // (che è il flusso del mese e può basarsi su un'entrata stimata).
         openingBalance: 0,
-        closingBalance: 0,
         dailyBalances: [] as number[],
-        // Spese del mese con i campi che servono al portamonete Kakebo
-        // (computeSpendingPlan in src/lib/kakebo.ts)
+        // Spese del mese: base del portamonete Kakebo (src/lib/kakebo.ts) e
+        // della ripartizione per categoria (src/lib/finance/categories.ts)
         expenseRows: [] as PlanExpense[],
       }
 
@@ -455,12 +452,6 @@ export function useMonthlyKPIs(month?: number, year?: number) {
             else {
               kpis.ordinaryExpenses += amt
               if (Number(t.date.slice(8, 10)) <= elapsedDays) kpis.ordinaryExpensesToDate += amt
-            }
-            if (t.category_id) {
-              categoryBreakdown[t.category_id] = (categoryBreakdown[t.category_id] || 0) + amt
-              if (exceptional) {
-                exceptionalByCategory[t.category_id] = (exceptionalByCategory[t.category_id] || 0) + amt
-              }
             }
             break
           case 'saving':
@@ -509,11 +500,6 @@ export function useMonthlyKPIs(month?: number, year?: number) {
       // La media giornaliera descrive il ritmo di spesa abituale: niente una tantum
       kpis.dailyAverage = kpis.ordinaryExpensesToDate / elapsedDays
 
-      let maxCat = 0
-      Object.entries(categoryBreakdown).forEach(([id, amt]) => {
-        if (amt > maxCat) { maxCat = amt; kpis.topCategoryId = id }
-      })
-
       // --- Saldo disponibile ---
       // Contano solo i movimenti realmente registrati, eccezionali inclusi:
       // sono soldi che si sono davvero mossi. Niente entrata stimata, che
@@ -538,7 +524,6 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         return running
       })
       kpis.openingBalance = openingBalance
-      kpis.closingBalance = running
 
       return kpis
     },

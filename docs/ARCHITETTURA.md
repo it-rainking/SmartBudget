@@ -335,14 +335,14 @@ Esclusa da:
 - `useNotifications`: alert "budget superato" e "saldo negativo"
 - `/api/ai/insights`: il prompt riceve i valori ordinari e cita gli eccezionali a parte
 
-Inclusa in: `totalIncome`/`totalExpenses`/`totalSavings`/`balance`, `categoryBreakdown`, totali annuali, e nel saldo disponibile (vedi sotto: un movimento eccezionale è comunque denaro che si è mosso davvero).
+Inclusa in: `totalIncome`/`totalExpenses`/`totalSavings`/`balance`, ripartizione per categoria, totali annuali, e nel saldo disponibile (vedi sotto: un movimento eccezionale è comunque denaro che si è mosso davvero).
 
 ### Saldo netto vs saldo disponibile
 
 Due concetti distinti in `useMonthlyKPIs`, da non confondere:
 
 - **`balance`** (card "Saldo netto") — *flusso* del mese: `entrate − spese − risparmi − debiti`. Può basarsi su `projectedIncome` quando lo stipendio del mese non è ancora registrato (`isIncomeEstimated`, regole sotto). Risponde a "quanto ho messo da parte questo mese".
-- **`openingBalance` / `closingBalance` / `dailyBalances`** (card "Saldo disponibile" + grafico "Andamento del saldo") — *stock*: `settings.initial_balance` + somma cumulata di tutti i movimenti realmente registrati. **Mai** basato su stime: mostrerebbe denaro non ancora incassato. I risparmi sono sottratti (escono dal conto corrente).
+- **`openingBalance` / `dailyBalances`** (card "Saldo disponibile" + grafico "Andamento del saldo") — *stock*: `settings.initial_balance` + somma cumulata di tutti i movimenti realmente registrati. **Mai** basato su stime: mostrerebbe denaro non ancora incassato. I risparmi sono sottratti (escono dal conto corrente).
 
 **Entrate del mese e percentuali** (`src/lib/finance/monthly.ts`, testato in `tests/finance/`): `effectiveIncome` è la base unica di card Entrate, saldo netto, portamonete e percentuali.
 
@@ -352,7 +352,11 @@ Due concetti distinti in `useMonthlyKPIs`, da non confondere:
 - *Variazioni* (`describeChange`, usata da dashboard mensile, annuale, notifiche e fatti AI): "+24%"; "×3,8" oltre il +200%; differenza in valuta se la base è sotto il 10% del valore attuale. A mese in corso si confronta lo stesso giorno, a mese finito tutto il mese precedente (`comparisonDay`); i movimenti con data futura non contano.
 - *AI*: `buildFacts` usa le stesse entrate e la stessa formula del portamonete (`incomeHistory` = 12 mesi, come la dashboard). Se le entrate mancano e non sono stimabili, niente fatto sul budget (`context.incomeMissing`). La proiezione comprende le spese già registrate con data futura.
 
-`dailyBalances` è la curva giorno per giorno del mese selezionato; nel mese corrente la pagina la tronca a oggi per non far sembrare una previsione la linea piatta fino a fine mese.
+`dailyBalances` è la curva giorno per giorno del mese selezionato. `balanceSnapshot` (`src/lib/finance/balance.ts`, testata) decide cosa mostrare: nel mese corrente saldo e curva si fermano a oggi, e i movimenti già inseriti con data futura (rate, ricorrenti) compaiono solo in "Previsto a fine mese", nascosto se l'importo è lo stesso. Mesi passati: saldo a fine mese. Mesi futuri: "Saldo previsto a fine mese".
+
+### Spese per categoria
+
+`categoryTotals` (`src/lib/finance/categories.ts`, testata): la somma delle voci è sempre `totalExpenses`. "Non categorizzato" riunisce `category_id` nullo, categoria omonima creata dagli import e categoria non trovata, come il filtro di `/transazioni`. Le categorie disattivate restano in elenco con l'etichetta "disattivata". `useAllExpenseCategories` legge anche le disattivate (per mostrare lo storico), `useExpenseCategories` solo le attive (per i form): stessa chiave di cache, una sola richiesta.
 
 ### Dati non caricati
 
@@ -471,6 +475,8 @@ Nel form transazioni (`transazioni/page.tsx`), per ogni spesa compare sempre il 
 ---
 
 ## Spese ricorrenti (pannello `/spese-ricorrenti`)
+
+Il riquadro della dashboard (`useRecurringExpensesInMonth`) elenca sia le occorrenze dei modelli sia le spese segnate "ricorrente" a mano, come il portamonete (`expenseGroup`); le rate restano nel loro riquadro.
 
 Sistema separato dal semplice toggle "ricorrente" del form transazioni: qui una spesa ricorrente è un **modello** (`recurring_expenses`) da cui le occorrenze mensili vengono generate automaticamente, non solo marcate.
 

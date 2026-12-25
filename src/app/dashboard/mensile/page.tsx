@@ -6,7 +6,7 @@ import { DashboardLayout } from '@/components/DashboardLayout'
 import { MonthSwitcher } from '@/components/MonthSwitcher'
 import { Card, EmptyState, KpiTile, LoadError } from '@/components/ui'
 import { BalanceHero } from '@/components/dashboard/BalanceHero'
-import { CategoryBreakdownSection, type CategoryTotal } from '@/components/dashboard/CategoryBreakdownSection'
+import { CategoryBreakdownSection } from '@/components/dashboard/CategoryBreakdownSection'
 import { IncomeSplitSection } from '@/components/dashboard/IncomeSplitSection'
 import { AiInsightsSection } from '@/components/dashboard/AiInsightsSection'
 import { InstallmentPlansSummary } from '@/components/dashboard/InstallmentPlansSummary'
@@ -15,14 +15,15 @@ import { SpendingPlanSection } from '@/components/dashboard/SpendingPlanSection'
 import { useMonthlyKPIs } from '@/hooks/useTransactions'
 import { useInstallmentPlans } from '@/hooks/useInstallments'
 import { useRecurringExpenses } from '@/hooks/useRecurringExpenses'
-import { useExpenseCategories } from '@/hooks/useCategories'
+import { useAllExpenseCategories } from '@/hooks/useCategories'
 import { useSettings } from '@/hooks/useSettings'
-import { useSelectedMonth } from '@/hooks/useSelectedMonth'
+import { formatMonthParam, useSelectedMonth } from '@/hooks/useSelectedMonth'
 import { useHorizontalSwipe } from '@/hooks/useHorizontalSwipe'
 import { formatCurrency, formatMonth, getLocalDateString, getMonthDateRange } from '@/lib/utils'
 import { computeSpendingPlan, type SpendingGroup } from '@/lib/kakebo'
+import { balanceSnapshot } from '@/lib/finance/balance'
+import { categoryTotals, topCategoryOf, type CategoryTotal } from '@/lib/finance/categories'
 import { describeChange, formatShare, formatShareOfIncome } from '@/lib/finance/monthly'
-import type { ExpenseCategory } from '@/types'
 import dynamic from 'next/dynamic'
 
 // Aperto solo al tocco su una categoria
@@ -40,7 +41,7 @@ export default function DashboardMensilePage() {
 
   const kpisQuery = useMonthlyKPIs(selectedMonth, selectedYear)
   const { data: kpis, isLoading } = kpisQuery
-  const categoriesQuery = useExpenseCategories()
+  const categoriesQuery = useAllExpenseCategories()
   const { data: expenseCategories } = categoriesQuery
   const { data: settings } = useSettings()
   const installmentsQuery = useInstallmentPlans(selectedMonth, selectedYear)
@@ -65,19 +66,15 @@ export default function DashboardMensilePage() {
     </>
   )
 
-  // Categoria selezionata per il dettaglio delle singole spese (modal)
-  const [detailCategory, setDetailCategory] = useState<ExpenseCategory | null>(null)
+  // Voce selezionata per il dettaglio delle singole spese (modal)
+  const [detailCategory, setDetailCategory] = useState<CategoryTotal | null>(null)
 
-  // Spese per categoria, dalla più alta
-  const categoryBreakdown = useMemo<CategoryTotal[]>(() => {
-    if (!expenseCategories || !kpis?.categoryBreakdown) return []
-    return expenseCategories
-      .filter((cat) => (kpis.categoryBreakdown[cat.id] || 0) > 0)
-      .map((cat) => ({ ...cat, total: kpis.categoryBreakdown[cat.id] || 0 }))
-      .sort((a, b) => b.total - a.total)
-  }, [expenseCategories, kpis])
-
-  const topCategory = categoryBreakdown[0] ?? null
+  // Spese per categoria, dalla più alta: la somma è il totale delle spese
+  const categoryBreakdown = useMemo(
+    () => (expenseCategories && kpis ? categoryTotals(kpis.expenseRows, expenseCategories) : []),
+    [expenseCategories, kpis],
+  )
+  const topCategory = topCategoryOf(categoryBreakdown)
 
   // Una sola base per entrate, saldo netto, portamonete e percentuali: quella
   // registrata, o la stima (in giallo) finché lo stipendio non è arrivato.
@@ -112,12 +109,13 @@ export default function DashboardMensilePage() {
 
   const hasData = income > 0 || (kpis?.totalExpenses ?? 0) > 0 || (kpis?.totalSavings ?? 0) > 0 || (kpis?.totalDebts ?? 0) > 0
 
-  // Curva del saldo: nel mese corrente si ferma a oggi, altrimenti una linea
-  // piatta fino a fine mese sembrerebbe una previsione.
-  const dailyBalances = kpis?.dailyBalances ?? []
-  const balanceValues = isCurrentMonth
-    ? dailyBalances.slice(0, Math.min(new Date().getDate(), dailyBalances.length))
-    : dailyBalances
+  // Nel mese corrente saldo e curva si fermano a oggi: i movimenti già
+  // inseriti con data futura compaiono solo in "previsto a fine mese".
+  const balance = balanceSnapshot(
+    { dailyBalances: kpis?.dailyBalances ?? [], openingBalance: kpis?.openingBalance ?? 0 },
+    formatMonthParam(selectedMonth, selectedYear),
+    getLocalDateString(),
+  )
 
   const exceptionalIncome = kpis?.exceptionalIncome ?? 0
   const exceptionalExpenses = kpis?.exceptionalExpenses ?? 0
@@ -161,9 +159,7 @@ export default function DashboardMensilePage() {
             className="lg:col-span-2"
             loading={isLoading}
             openingBalance={kpis?.openingBalance ?? 0}
-            closingBalance={kpis?.closingBalance ?? 0}
-            balanceValues={balanceValues}
-            isCurrentMonth={isCurrentMonth}
+            snapshot={balance}
             currency={currency}
           />
           <div className="grid grid-cols-3 lg:grid-cols-1 gap-2 sm:gap-4">
@@ -261,7 +257,7 @@ export default function DashboardMensilePage() {
               className="lg:col-span-2"
               categories={categoryBreakdown}
               totalExpenses={kpis?.totalExpenses ?? 0}
-              exceptionalByCategory={kpis?.exceptionalByCategory ?? {}}
+              loadFailed={!expenseCategories}
               currency={currency}
               onSelect={setDetailCategory}
             />
@@ -313,7 +309,6 @@ export default function DashboardMensilePage() {
           month={selectedMonth}
           year={selectedYear}
           currency={currency}
-          totalForCategory={kpis?.categoryBreakdown[detailCategory.id] ?? 0}
           onClose={() => setDetailCategory(null)}
         />
       )}
