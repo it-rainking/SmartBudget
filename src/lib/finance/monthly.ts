@@ -145,9 +145,12 @@ export function comparisonDay(elapsedDays: number, daysInMonth: number): number 
 /** Sotto questa quota del valore attuale, la base non regge una variazione percentuale */
 const MIN_BASE_VS_CURRENT = 0.1
 
-/** Variazione relativa (0,5 = +50%), oppure null se la base è assente o trascurabile */
+/**
+ * Variazione relativa (0,5 = +50%), oppure null se la base è assente o
+ * trascurabile, o se un saldo passa in negativo ("-150%" non si legge)
+ */
 export function relativeChange(current: number, previous: number): number | null {
-  if (previous <= 0 || previous < Math.abs(current) * MIN_BASE_VS_CURRENT) return null
+  if (previous <= 0 || current < 0 || previous < Math.abs(current) * MIN_BASE_VS_CURRENT) return null
   return (current - previous) / previous
 }
 

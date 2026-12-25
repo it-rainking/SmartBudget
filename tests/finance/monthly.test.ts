@@ -156,3 +156,10 @@ describe('variazioni', () => {
     expect(historyCutoff('2027-02', today)).toBe('2026-12')
   })
 })
+
+describe('describeChange con saldi negativi', () => {
+  it('se il saldo passa in negativo mostra la differenza in valuta', () => {
+    expect(describeChange(-50, 100, (n) => `${n} €`)).toBe('-150 €')
+    expect(describeChange(50, -100, (n) => `${n} €`)).toBe('+150 €')
+  })
+})

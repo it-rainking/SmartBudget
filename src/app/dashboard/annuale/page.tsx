@@ -1,19 +1,15 @@
 'use client'
 
 import { useState } from 'react'
-import { ChevronLeft, ChevronRight, TrendingUp, TrendingDown, PiggyBank, Wallet, Trophy, AlertTriangle, ArrowUpCircle, ArrowDownCircle } from 'lucide-react'
+import { CreditCard, ChevronLeft, ChevronRight, TrendingUp, TrendingDown, PiggyBank, Wallet, Trophy, AlertTriangle, ArrowUpCircle, ArrowDownCircle } from 'lucide-react'
 import { Line, Bar } from '@/components/charts/LazyCharts'
 import { DashboardLayout } from '@/components/DashboardLayout'
 import { LoadError } from '@/components/ui'
-import { useAnnualData, type MonthlyAnnualData } from '@/hooks/useAnnualData'
+import { useAnnualData } from '@/hooks/useAnnualData'
 import { useSettings } from '@/hooks/useSettings'
+import { hasMovements, type AnnualMode, type AnnualMonth, type Totals } from '@/lib/finance/annual'
 import { describeChange } from '@/lib/finance/monthly'
-import { formatCurrency } from '@/lib/utils'
-
-// Campi numerici di un mese usati dalle card "mesi notevoli"
-type NumericMonthField =
-  | 'income' | 'expenses' | 'savings' | 'balance'
-  | 'ordinaryIncome' | 'ordinaryExpenses' | 'ordinaryBalance'
+import { formatCurrency, formatMonth } from '@/lib/utils'
 
 export default function DashboardAnnualePage() {
   const currentYear = new Date().getFullYear()
@@ -27,23 +23,22 @@ export default function DashboardAnnualePage() {
   const { data: prevData } = prevQuery
   // Senza dati (errore o offline) si mostra un avviso, mai una pagina di zeri
   const failed = !isLoading && !data
-  const incomplete = yearQuery.isError || prevQuery.isError
+  const incomplete = yearQuery.isError || prevQuery.isError || (!prevQuery.isLoading && !prevData)
   const { data: settings } = useSettings()
 
   const currency = settings?.currency || 'EUR'
   const fmt = (n: number) => formatCurrency(n, currency)
   const labels = data?.months.map(m => m.label) ?? []
 
-  // Serie e totali selezionati in base alla modalità (reale vs ordinaria)
-  const seriesIncome  = (m: MonthlyAnnualData) => excludeExceptional ? m.ordinaryIncome   : m.income
-  const seriesExpense = (m: MonthlyAnnualData) => excludeExceptional ? m.ordinaryExpenses : m.expenses
-  const seriesSaving  = (m: MonthlyAnnualData) => excludeExceptional ? m.ordinarySavings  : m.savings
-  const seriesBalance = (m: MonthlyAnnualData) => excludeExceptional ? m.ordinaryBalance  : m.balance
-
-  const trendTotals = (excludeExceptional ? data?.ordinaryTotals : data?.totals)
-  const prevTrendTotals = (excludeExceptional ? prevData?.ordinaryTotals : prevData?.totals)
-  const highlights = excludeExceptional ? data?.ordinaryHighlights : data?.highlights
+  // Grafici, mesi notevoli e confronto seguono la modalità scelta
+  const mode: AnnualMode = excludeExceptional ? 'ordinary' : 'real'
+  const highlights = data?.highlights[mode]
   const hasExceptional = !!data?.hasExceptional || !!prevData?.hasExceptional
+  const hasDebts = (data?.totals.real.debts ?? 0) > 0
+
+  // Mesi futuri senza movimenti: nessun punto, non una linea che crolla a zero
+  const series = (field: keyof Totals) => data?.months.map((m) =>
+    m.period === 'future' && !hasMovements(m[mode]) ? null : m[mode][field]) ?? []
 
   // Line chart: Entrate, Spese, Risparmi trend
   const lineData = {
@@ -51,7 +46,7 @@ export default function DashboardAnnualePage() {
     datasets: [
       {
         label: 'Entrate',
-        data: data?.months.map(seriesIncome) ?? [],
+        data: series('income'),
         borderColor: '#10b981',
         backgroundColor: '#10b98120',
         tension: 0.4,
@@ -61,7 +56,7 @@ export default function DashboardAnnualePage() {
       },
       {
         label: 'Spese',
-        data: data?.months.map(seriesExpense) ?? [],
+        data: series('expenses'),
         borderColor: '#ef4444',
         backgroundColor: '#ef444420',
         tension: 0.4,
@@ -71,7 +66,7 @@ export default function DashboardAnnualePage() {
       },
       {
         label: 'Risparmi',
-        data: data?.months.map(seriesSaving) ?? [],
+        data: series('savings'),
         borderColor: '#3b82f6',
         backgroundColor: '#3b82f620',
         tension: 0.4,
@@ -79,6 +74,16 @@ export default function DashboardAnnualePage() {
         pointRadius: 3,
         pointHoverRadius: 6,
       },
+      ...(hasDebts ? [{
+        label: 'Debiti',
+        data: series('debts'),
+        borderColor: '#f59e0b',
+        backgroundColor: '#f59e0b20',
+        tension: 0.4,
+        fill: false,
+        pointRadius: 3,
+        pointHoverRadius: 6,
+      }] : []),
     ],
   }
 
@@ -87,12 +92,12 @@ export default function DashboardAnnualePage() {
     labels,
     datasets: [{
       label: 'Saldo netto',
-      data: data?.months.map(seriesBalance) ?? [],
+      data: series('balance'),
       backgroundColor: data?.months.map(m =>
-        seriesBalance(m) >= 0 ? '#10b98166' : '#ef444466'
+        m[mode].balance >= 0 ? '#10b98166' : '#ef444466'
       ) ?? [],
       borderColor: data?.months.map(m =>
-        seriesBalance(m) >= 0 ? '#10b981' : '#ef4444'
+        m[mode].balance >= 0 ? '#10b981' : '#ef4444'
       ) ?? [],
       borderWidth: 2,
       borderRadius: 6,
@@ -115,7 +120,15 @@ export default function DashboardAnnualePage() {
     },
   }
 
-  const hasData = (data?.totals.income ?? 0) > 0 || (data?.totals.expenses ?? 0) > 0
+  const hasData = !!data && hasMovements(data.totals.real)
+
+  // Anno in corso: entrambi gli anni si fermano allo stesso giorno, altrimenti
+  // si confronterebbero pochi mesi con dodici.
+  const isCurrentYear = year === currentYear
+  const comparison = data && prevData && {
+    current: (isCurrentYear ? data.toDate : data.totals)[mode],
+    previous: (isCurrentYear ? prevData.toDate : prevData.totals)[mode],
+  }
 
   return (
     <DashboardLayout>
@@ -140,20 +153,26 @@ export default function DashboardAnnualePage() {
             description={failed
               ? 'I tuoi movimenti non sono stati modificati. Controlla la connessione e riprova.'
               : 'Una parte delle informazioni non si è caricata.'}
-            onRetry={() => { if (failed || yearQuery.isError) yearQuery.refetch(); if (prevQuery.isError) prevQuery.refetch() }}
+            onRetry={() => { if (failed || yearQuery.isError) yearQuery.refetch(); if (!prevData || prevQuery.isError) prevQuery.refetch() }}
           />
         )}
 
         {!failed && <>
         {/* Annual KPI cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {[
-            { label: 'Entrate totali',  value: data?.totals.income   ?? 0, exceptional: data?.exceptionalTotals.income   ?? 0, color: 'text-emerald-600', Icon: TrendingUp,   iconColor: 'text-emerald-500' },
-            { label: 'Spese totali',    value: data?.totals.expenses ?? 0, exceptional: data?.exceptionalTotals.expenses ?? 0, color: 'text-red-600',     Icon: TrendingDown, iconColor: 'text-red-500' },
-            { label: 'Risparmi totali', value: data?.totals.savings  ?? 0, exceptional: data?.exceptionalTotals.savings  ?? 0, color: 'text-blue-600',    Icon: PiggyBank,    iconColor: 'text-blue-500' },
-            { label: 'Saldo netto',     value: data?.totals.balance  ?? 0, exceptional: 0, color: (data?.totals.balance ?? 0) >= 0 ? 'text-zinc-900 dark:text-white' : 'text-red-600', Icon: Wallet, iconColor: 'text-zinc-500 dark:text-zinc-400' },
-          ].map(card => (
-            <div key={card.label} className="bg-white dark:bg-zinc-800 rounded-xl p-5 shadow-sm border border-zinc-100 dark:border-zinc-700">
+        <div className={`grid grid-cols-2 gap-4 ${hasDebts ? 'lg:grid-cols-5' : 'lg:grid-cols-4'}`}>
+          {([
+            { label: 'Entrate totali',  field: 'income',   color: 'text-emerald-600', Icon: TrendingUp,   iconColor: 'text-emerald-500' },
+            { label: 'Spese totali',    field: 'expenses', color: 'text-red-600',     Icon: TrendingDown, iconColor: 'text-red-500' },
+            { label: 'Risparmi totali', field: 'savings',  color: 'text-blue-600',    Icon: PiggyBank,    iconColor: 'text-blue-500' },
+            ...(hasDebts ? [{ label: 'Debiti totali', field: 'debts' as const, color: 'text-amber-600', Icon: CreditCard, iconColor: 'text-amber-500' }] : []),
+            { label: 'Saldo netto',     field: 'balance',  color: (data?.totals.real.balance ?? 0) >= 0 ? 'text-zinc-900 dark:text-white' : 'text-red-600', Icon: Wallet, iconColor: 'text-zinc-500 dark:text-zinc-400' },
+          ] as const).map((c) => ({
+            ...c,
+            value: data?.totals.real[c.field] ?? 0,
+            exceptional: c.field === 'balance' || !data ? 0 : data.totals.real[c.field] - data.totals.ordinary[c.field],
+            upcoming: c.field === 'balance' ? 0 : data?.upcoming[c.field] ?? 0,
+                    })).map(card => (
+            <div key={card.label} className={`${hasDebts && card.field === 'balance' ? 'col-span-2 lg:col-span-1 ' : ''}bg-white dark:bg-zinc-800 rounded-xl p-5 shadow-sm border border-zinc-100 dark:border-zinc-700`}>
               <div className="flex items-center justify-between mb-3">
                 <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400 uppercase tracking-wide leading-tight">{card.label}</span>
                 <card.Icon size={16} className={card.iconColor} />
@@ -162,9 +181,14 @@ export default function DashboardAnnualePage() {
                 ? <div className="h-7 w-24 bg-zinc-200 dark:bg-zinc-700 rounded animate-pulse" />
                 : <p className={`text-xl font-bold ${card.color}`}>{fmt(card.value)}</p>
               }
-              {!isLoading && card.exceptional > 0 && (
+              {!isLoading && card.exceptional >= 0.005 && (
                 <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
                   ⚡ di cui {fmt(card.exceptional)} eccezionali
+                </p>
+              )}
+              {!isLoading && card.upcoming > 0 && (
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                  di cui {fmt(card.upcoming)} con data futura
                 </p>
               )}
             </div>
@@ -197,18 +221,29 @@ export default function DashboardAnnualePage() {
         {!isLoading && hasData && (
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
             {[
-              { label: 'Mese migliore',    value: highlights?.bestMonth,  color: 'text-emerald-600', Icon: Trophy,          iconColor: 'text-emerald-500', field: (excludeExceptional ? 'ordinaryBalance'  : 'balance')  as NumericMonthField },
-              { label: 'Mese peggiore',    value: highlights?.worstMonth, color: 'text-red-600',     Icon: AlertTriangle,   iconColor: 'text-amber-500',   field: (excludeExceptional ? 'ordinaryBalance'  : 'balance')  as NumericMonthField },
-              { label: 'Picco entrate',    value: highlights?.topIncome,  color: 'text-emerald-600', Icon: ArrowUpCircle,   iconColor: 'text-emerald-500', field: (excludeExceptional ? 'ordinaryIncome'   : 'income')   as NumericMonthField },
-              { label: 'Picco spese',      value: highlights?.topExpense, color: 'text-red-600',     Icon: ArrowDownCircle, iconColor: 'text-red-500',     field: (excludeExceptional ? 'ordinaryExpenses' : 'expenses') as NumericMonthField },
+              { label: 'Mese migliore', month: highlights?.best,       Icon: Trophy,          iconColor: 'text-emerald-500', field: 'balance'  as const, empty: 'nessun mese concluso' },
+              { label: 'Mese peggiore', month: highlights?.worst,      Icon: AlertTriangle,   iconColor: 'text-amber-500',   field: 'balance'  as const, empty: 'servono due mesi conclusi' },
+              { label: 'Picco entrate', month: highlights?.topIncome,  Icon: ArrowUpCircle,   iconColor: 'text-emerald-500', field: 'income'   as const, empty: 'nessuna entrata' },
+              { label: 'Picco spese',   month: highlights?.topExpense, Icon: ArrowDownCircle, iconColor: 'text-red-500',     field: 'expenses' as const, empty: 'nessuna spesa' },
             ].map(item => (
               <div key={item.label} className="bg-white dark:bg-zinc-800 rounded-xl p-4 shadow-sm border border-zinc-100 dark:border-zinc-700">
                 <div className="flex items-center gap-2 mb-2">
                   <item.Icon size={14} className={item.iconColor} />
                   <span className="text-xs text-zinc-500 dark:text-zinc-400">{item.label}</span>
                 </div>
-                <p className="text-sm font-bold text-zinc-800 dark:text-zinc-200">{item.value?.label}</p>
-                <p className={`text-base font-bold ${item.color}`}>{fmt(item.value?.[item.field] ?? 0)}</p>
+                {item.month ? (
+                  <>
+                    <p className="text-sm font-bold text-zinc-800 dark:text-zinc-200">{item.month.label}</p>
+                    <p className={`text-base font-bold ${item.field === 'expenses' || item.month[mode][item.field] < 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                      {fmt(item.month[mode][item.field])}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="text-sm font-bold text-zinc-800 dark:text-zinc-200">—</p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">{item.empty}</p>
+                  </>
+                )}
               </div>
             ))}
           </div>
@@ -218,7 +253,7 @@ export default function DashboardAnnualePage() {
         {!isLoading && hasData && (
           <div className="bg-white dark:bg-zinc-800 rounded-xl p-6 shadow-sm border border-zinc-100 dark:border-zinc-700">
             <h3 className="text-sm font-semibold text-zinc-700 dark:text-zinc-300 mb-4">
-              Trend Entrate / Spese / Risparmi
+              Andamento di entrate, spese{hasDebts ? ', risparmi e debiti' : ' e risparmi'}
               {hasExceptional && (
                 <span className="ml-2 font-normal text-xs text-zinc-500 dark:text-zinc-400">
                   {excludeExceptional ? '· senza movimenti eccezionali' : '· valori reali'}
@@ -258,45 +293,23 @@ export default function DashboardAnnualePage() {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-zinc-100 dark:border-zinc-700">
-                    {['Mese','Entrate','Spese','Risparmi','Saldo'].map(h => (
+                    {['Mese', 'Entrate', 'Spese', 'Risparmi', ...(hasDebts ? ['Debiti'] : []), 'Saldo'].map(h => (
                       <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wide">{h}</th>
                     ))}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-50 dark:divide-zinc-700/50">
-                  {data?.months.map(m => {
-                    const hasActivity = m.income > 0 || m.expenses > 0 || m.savings > 0
-                    return (
-                      <tr key={m.month} className={`hover:bg-zinc-50 dark:hover:bg-zinc-700/30 transition-colors ${!hasActivity ? 'opacity-40' : ''}`}>
-                        <td className="px-4 py-3 font-medium text-zinc-700 dark:text-zinc-300">
-                          {m.label}
-                          {(m.exceptionalIncome + m.exceptionalExpenses + m.exceptionalSavings) > 0 && (
-                            <span
-                              title={`Include movimenti eccezionali: ${fmt(m.exceptionalIncome)} entrate, ${fmt(m.exceptionalExpenses)} spese`}
-                              className="ml-1.5 text-amber-500"
-                            >
-                              ⚡
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-emerald-600 font-medium">{m.income > 0 ? fmt(m.income) : '—'}</td>
-                        <td className="px-4 py-3 text-red-600 font-medium">{m.expenses > 0 ? fmt(m.expenses) : '—'}</td>
-                        <td className="px-4 py-3 text-blue-600 font-medium">{m.savings > 0 ? fmt(m.savings) : '—'}</td>
-                        <td className={`px-4 py-3 font-bold ${m.balance >= 0 ? 'text-zinc-800 dark:text-zinc-200' : 'text-red-600'}`}>
-                          {hasActivity ? fmt(m.balance) : '—'}
-                        </td>
-                      </tr>
-                    )
-                  })}
+                  {data?.months.map((m) => <MonthRow key={m.month} month={m} hasDebts={hasDebts} fmt={fmt} />)}
                 </tbody>
                 <tfoot>
                   <tr className="border-t-2 border-zinc-200 dark:border-zinc-600 bg-zinc-50 dark:bg-zinc-700/30">
                     <td className="px-4 py-3 font-bold text-zinc-700 dark:text-zinc-300">Totale</td>
-                    <td className="px-4 py-3 font-bold text-emerald-600">{fmt(data?.totals.income ?? 0)}</td>
-                    <td className="px-4 py-3 font-bold text-red-600">{fmt(data?.totals.expenses ?? 0)}</td>
-                    <td className="px-4 py-3 font-bold text-blue-600">{fmt(data?.totals.savings ?? 0)}</td>
-                    <td className={`px-4 py-3 font-bold ${(data?.totals.balance ?? 0) >= 0 ? 'text-zinc-800 dark:text-zinc-200' : 'text-red-600'}`}>
-                      {fmt(data?.totals.balance ?? 0)}
+                    <td className="px-4 py-3 font-bold text-emerald-600">{fmt(data?.totals.real.income ?? 0)}</td>
+                    <td className="px-4 py-3 font-bold text-red-600">{fmt(data?.totals.real.expenses ?? 0)}</td>
+                    <td className="px-4 py-3 font-bold text-blue-600">{fmt(data?.totals.real.savings ?? 0)}</td>
+                    {hasDebts && <td className="px-4 py-3 font-bold text-amber-600">{fmt(data?.totals.real.debts ?? 0)}</td>}
+                    <td className={`px-4 py-3 font-bold ${(data?.totals.real.balance ?? 0) >= 0 ? 'text-zinc-800 dark:text-zinc-200' : 'text-red-600'}`}>
+                      {fmt(data?.totals.real.balance ?? 0)}
                     </td>
                   </tr>
                 </tfoot>
@@ -306,15 +319,19 @@ export default function DashboardAnnualePage() {
         )}
 
         {/* Anno precedente: confronto delta */}
-        {!isLoading && hasData && prevData && (prevData.totals.income > 0 || prevData.totals.expenses > 0) && (() => {
-          // Il confronto anno su anno segue la modalità scelta: di default
-          // esclude i movimenti eccezionali, che falserebbero la variazione %.
+        {!isLoading && hasData && comparison && prevData?.firstMonth && (() => {
+          // Di default senza movimenti eccezionali, che falserebbero la variazione
+          const { current, previous } = comparison
           const items = [
-            { label: 'Entrate',  curr: trendTotals?.income   ?? 0, prev: prevTrendTotals?.income   ?? 0, color: 'text-emerald-600' },
-            { label: 'Spese',    curr: trendTotals?.expenses ?? 0, prev: prevTrendTotals?.expenses ?? 0, color: 'text-red-600' },
-            { label: 'Risparmi', curr: trendTotals?.savings  ?? 0, prev: prevTrendTotals?.savings  ?? 0, color: 'text-blue-600' },
-            { label: 'Saldo',    curr: trendTotals?.balance  ?? 0, prev: prevTrendTotals?.balance  ?? 0, color: 'text-zinc-700 dark:text-zinc-300' },
-          ]
+            { label: 'Entrate',  field: 'income' as const,   color: 'text-emerald-600', lessIsBetter: false },
+            { label: 'Spese',    field: 'expenses' as const, color: 'text-red-600', lessIsBetter: true },
+            { label: 'Risparmi', field: 'savings' as const,  color: 'text-blue-600', lessIsBetter: false },
+            ...(current.debts > 0 || previous.debts > 0
+              ? [{ label: 'Debiti', field: 'debts' as const, color: 'text-amber-600', lessIsBetter: true }] : []),
+            { label: 'Saldo',    field: 'balance' as const,  color: 'text-zinc-700 dark:text-zinc-300', lessIsBetter: false },
+          ].map((item) => ({ ...item, curr: current[item.field], prev: previous[item.field] }))
+          const comparable = hasMovements(previous)
+          const startsLate = prevData.firstMonth > 1
 
           return (
             <div className="bg-white dark:bg-zinc-800 rounded-xl shadow-sm border border-zinc-100 dark:border-zinc-700 overflow-hidden">
@@ -327,14 +344,25 @@ export default function DashboardAnnualePage() {
                     </span>
                   )}
                 </h3>
+                {(isCurrentYear || startsLate) && (
+                  <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                    {isCurrentYear && 'Da inizio anno a oggi, contro lo stesso periodo.'}
+                    {startsLate && ` I movimenti registrati nel ${year - 1} partono da ${formatMonth(prevData.firstMonth, year - 1)}: il confronto è parziale.`}
+                  </p>
+                )}
               </div>
-              <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-zinc-100 dark:divide-zinc-700">
+              {!comparable ? (
+                <p className="px-6 py-6 text-sm text-zinc-500 dark:text-zinc-400">
+                  Nessun movimento da confrontare{isCurrentYear ? ` nello stesso periodo del ${year - 1}` : ''}.
+                </p>
+              ) : (
+              <div className={`grid grid-cols-2 ${items.length > 4 ? 'sm:grid-cols-5' : 'sm:grid-cols-4'} divide-x divide-zinc-100 dark:divide-zinc-700`}>
                 {items.map(item => {
                   // Percentuale, "×3,8" o differenza in valuta se la base è trascurabile
                   const text = describeChange(item.curr, item.prev, fmt, { signed: false })
                   const flat = text === '0%'
                   const up = item.curr > item.prev
-                  const good = item.label === 'Spese' ? !up : up
+                  const good = item.lessIsBetter ? !up : up
                   return (
                     <div key={item.label} className="px-5 py-4">
                       <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-1">{item.label}</p>
@@ -353,6 +381,7 @@ export default function DashboardAnnualePage() {
                   )
                 })}
               </div>
+              )}
             </div>
           )
         })()}
@@ -369,5 +398,32 @@ export default function DashboardAnnualePage() {
 
       </div>
     </DashboardLayout>
+  )
+}
+
+function MonthRow({ month: m, hasDebts, fmt }: { month: AnnualMonth; hasDebts: boolean; fmt: (n: number) => string }) {
+  const { income, expenses, savings, debts, balance } = m.real
+  const active = hasMovements(m.real)
+  const amount = (n: number) => (n > 0 ? fmt(n) : '—')
+  const exceptional = income - m.ordinary.income + expenses - m.ordinary.expenses
+    + savings - m.ordinary.savings + debts - m.ordinary.debts
+
+  return (
+    <tr className={`hover:bg-zinc-50 dark:hover:bg-zinc-700/30 transition-colors ${active ? '' : 'opacity-40'}`}>
+      <td className="px-4 py-3 font-medium text-zinc-700 dark:text-zinc-300 whitespace-nowrap">
+        {m.label}
+        {exceptional >= 0.005 && (
+          <span title={`Include ${fmt(exceptional)} di movimenti eccezionali`} className="ml-1.5 text-amber-500">⚡</span>
+        )}
+        {m.period === 'current' && <span className="ml-1.5 text-xs font-normal text-zinc-500 dark:text-zinc-400">in corso</span>}
+      </td>
+      <td className="px-4 py-3 text-emerald-600 font-medium">{amount(income)}</td>
+      <td className="px-4 py-3 text-red-600 font-medium">{amount(expenses)}</td>
+      <td className="px-4 py-3 text-blue-600 font-medium">{amount(savings)}</td>
+      {hasDebts && <td className="px-4 py-3 text-amber-600 font-medium">{amount(debts)}</td>}
+      <td className={`px-4 py-3 font-bold ${balance >= 0 ? 'text-zinc-800 dark:text-zinc-200' : 'text-red-600'}`}>
+        {active ? fmt(balance) : '—'}
+      </td>
+    </tr>
   )
 }

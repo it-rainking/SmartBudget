@@ -261,7 +261,7 @@ Tutti gli hook usano React Query. Chiavi query:
 ['settings']
 ['transactions', { month, year, type?, category?, payment_method? }]
 ['monthly_kpis', month, year]
-['annual_data', year]
+['annual_data', year, today]
 ['monthly_budget', { month, year }]
 ['budget_items', { month, year }]
 ['actual_amounts', { month, year }]
@@ -330,7 +330,7 @@ Una transazione marcata come eccezionale è una tantum (acquisto auto, rimborso,
 
 Esclusa da:
 - `useMonthlyKPIs`: `dailyAverage`, `ordinaryExpensesToDate` e `prevMonthExpensesToDate` (variazione sul mese precedente), `prevMonthExpenses`, media storica delle entrate (`projectedIncome`), `ordinaryBalance`
-- `useAnnualData`: serie `ordinary*` usate da grafici, mesi notevoli e confronto anno su anno (`/dashboard/annuale` ha un toggle reale/ordinario, default ordinario)
+- `useAnnualData`: totali `ordinary` usati da grafici, mesi notevoli e confronto anno su anno (`/dashboard/annuale` ha un toggle reale/ordinario, default ordinario)
 - `useBudget.useActualAmountsByCategory`: ritorna `{ actuals, exceptional }` — `actuals` è al netto degli eccezionali
 - `useNotifications`: alert "budget superato" e "saldo negativo"
 - `/api/ai/insights`: il prompt riceve i valori ordinari e cita gli eccezionali a parte
@@ -349,7 +349,7 @@ Due concetti distinti in `useMonthlyKPIs`, da non confondere:
 - *Entrata tipica* (`referenceIncome`): mediana delle entrate ordinarie dei mesi chiusi (fino a 12, dal primo con entrate, mesi vuoti = 0). Vale 0 se lo scarto mediano supera il 25%: con entrate irregolari non si stima.
 - *Stima*: solo mese in corso e futuri, se le ordinarie registrate sono sotto l'80% dell'entrata tipica. Mai nei mesi chiusi.
 - *Percentuali*: `null` (a schermo "—", mai "0%") se le entrate sono sotto il 10% di spese + risparmi + debiti; oltre il 200% diventano "3,4 volte" (`formatShare`).
-- *Variazioni* (`describeChange`, usata da dashboard mensile, annuale, notifiche e fatti AI): "+24%"; "×3,8" oltre il +200%; differenza in valuta se la base è sotto il 10% del valore attuale. A mese in corso si confronta lo stesso giorno, a mese finito tutto il mese precedente (`comparisonDay`); i movimenti con data futura non contano.
+- *Variazioni* (`describeChange`, usata da dashboard mensile, annuale, notifiche e fatti AI): "+24%"; "×3,8" oltre il +200%; differenza in valuta se la base è sotto il 10% del valore attuale o se un saldo passa in negativo. A mese in corso si confronta lo stesso giorno, a mese finito tutto il mese precedente (`comparisonDay`); i movimenti con data futura non contano.
 - *AI*: `buildFacts` usa le stesse entrate e la stessa formula del portamonete (`incomeHistory` = 12 mesi, come la dashboard). Se le entrate mancano e non sono stimabili, niente fatto sul budget (`context.incomeMissing`). La proiezione comprende le spese già registrate con data futura.
 
 `dailyBalances` è la curva giorno per giorno del mese selezionato. `balanceSnapshot` (`src/lib/finance/balance.ts`, testata) decide cosa mostrare: nel mese corrente saldo e curva si fermano a oggi, e i movimenti già inseriti con data futura (rate, ricorrenti) compaiono solo in "Previsto a fine mese", nascosto se l'importo è lo stesso. Mesi passati: saldo a fine mese. Mesi futuri: "Saldo previsto a fine mese".
@@ -357,6 +357,15 @@ Due concetti distinti in `useMonthlyKPIs`, da non confondere:
 ### Spese per categoria
 
 `categoryTotals` (`src/lib/finance/categories.ts`, testata): la somma delle voci è sempre `totalExpenses`. "Non categorizzato" riunisce `category_id` nullo, categoria omonima creata dagli import e categoria non trovata, come il filtro di `/transazioni`. Le categorie disattivate restano in elenco con l'etichetta "disattivata". `useAllExpenseCategories` legge anche le disattivate (per mostrare lo storico), `useExpenseCategories` solo le attive (per i form): stessa chiave di cache, una sola richiesta.
+
+### Dashboard annuale
+
+`aggregateYear` (`src/lib/finance/annual.ts`, testata) calcola tutto; `useAnnualData` legge solo le righe. Ogni aggregato esiste in versione `real` e `ordinary` (senza eccezionali).
+
+- **Saldo** = entrate − spese − risparmi − debiti, come nella mensile. La voce "Debiti" compare solo se nell'anno ce ne sono.
+- **Totali e tabella** comprendono i movimenti con data futura, indicati a parte (`upcoming`).
+- **Confronto con l'anno prima**: se l'anno è in corso, entrambi si fermano allo stesso giorno (`toDate`, `comparisonCutoff`; l'ultimo giorno del mese vale come mese intero). Anni conclusi: anno intero. Se l'anno prima non parte da gennaio, la pagina avvisa che il confronto è parziale.
+- **Mese migliore/peggiore**: solo mesi conclusi con movimenti. **Picchi**: anche il mese in corso. Senza candidati si mostra "—" con il motivo.
 
 ### Dati non caricati
 
