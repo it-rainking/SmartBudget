@@ -341,8 +341,14 @@ Inclusa in: `totalIncome`/`totalExpenses`/`totalSavings`/`balance`, `categoryBre
 
 Due concetti distinti in `useMonthlyKPIs`, da non confondere:
 
-- **`balance`** (card "Saldo netto") — *flusso* del mese: `entrate − spese − risparmi − debiti`. Può basarsi su `projectedIncome` quando lo stipendio del mese non è ancora registrato (`isIncomeEstimated`). Risponde a "quanto ho messo da parte questo mese".
+- **`balance`** (card "Saldo netto") — *flusso* del mese: `entrate − spese − risparmi − debiti`. Può basarsi su `projectedIncome` quando lo stipendio del mese non è ancora registrato (`isIncomeEstimated`, regole sotto). Risponde a "quanto ho messo da parte questo mese".
 - **`openingBalance` / `closingBalance` / `dailyBalances`** (card "Saldo disponibile" + grafico "Andamento del saldo") — *stock*: `settings.initial_balance` + somma cumulata di tutti i movimenti realmente registrati. **Mai** basato su stime: mostrerebbe denaro non ancora incassato. I risparmi sono sottratti (escono dal conto corrente).
+
+**Entrate del mese e percentuali** (`src/lib/finance/monthly.ts`, testato in `tests/finance/`): `effectiveIncome` è la base unica di card Entrate, saldo netto, portamonete e percentuali.
+
+- *Entrata tipica* (`referenceIncome`): mediana delle entrate ordinarie dei mesi chiusi (fino a 12, dal primo con entrate, mesi vuoti = 0). Vale 0 se lo scarto mediano supera il 25%: con entrate irregolari non si stima.
+- *Stima*: solo mese in corso e futuri, se le ordinarie registrate sono sotto l'80% dell'entrata tipica. Mai nei mesi chiusi.
+- *Percentuali*: `null` (a schermo "—", mai "0%") se le entrate sono sotto il 10% di spese + risparmi + debiti; oltre il 200% diventano "3,4 volte" (`formatShare`).
 
 `dailyBalances` è la curva giorno per giorno del mese selezionato; nel mese corrente la pagina la tronca a oggi per non far sembrare una previsione la linea piatta fino a fine mese.
 

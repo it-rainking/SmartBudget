@@ -8,6 +8,7 @@ import { useGoals } from '@/hooks/useGoals'
 import { useMonthlyKPIs } from '@/hooks/useTransactions'
 import { useMonthlyBudget } from '@/hooks/useBudget'
 import { useSettings } from '@/hooks/useSettings'
+import { isIncomeMeaningful } from '@/lib/finance/monthly'
 import { getLocalDateString, daysBetween, formatCurrency } from '@/lib/utils'
 
 export interface AppNotification {
@@ -96,18 +97,31 @@ export function useNotifications() {
     // Saldo negativo questo mese, valutato a condizioni normali: i movimenti
     // eccezionali sono esclusi, così un acquisto straordinario non genera un
     // falso allarme. Il saldo ordinario tiene già conto, se necessario,
-    // dell'entrata media stimata quando lo stipendio non è ancora arrivato —
+    // dell'entrata tipica stimata quando lo stipendio non è ancora arrivato —
     // vedi kpis.isIncomeEstimated in useMonthlyKPIs.
     if (kpis && kpis.ordinaryBalance < 0) {
-      items.push({
-        id: 'negative-balance',
-        type: 'warning',
-        icon: '📉',
-        title: 'Saldo mensile negativo',
-        body: kpis.isIncomeEstimated
-          ? `Anche stimando un'entrata media di ${formatCurrency(kpis.projectedIncome, currency)} (nessuna entrata ancora registrata questo mese), le spese superano il saldo previsto`
-          : `Le spese superano le entrate questo mese`,
-      })
+      const ordinaryOutflow = kpis.ordinaryExpenses + kpis.ordinarySavings + kpis.ordinaryDebts
+      if (!kpis.isIncomeEstimated && !isIncomeMeaningful(kpis.ordinaryIncome, ordinaryOutflow)) {
+        // Entrate assenti o di pochi euro e nessuno storico da cui stimarle:
+        // manca un dato, non è detto che il mese sia in rosso
+        items.push({
+          id: 'missing-income',
+          type: 'info',
+          icon: '💼',
+          title: 'Entrate del mese non ancora registrate',
+          body: `Finora ${formatCurrency(kpis.ordinaryIncome, currency)}: registra lo stipendio per avere un saldo netto attendibile`,
+        })
+      } else {
+        items.push({
+          id: 'negative-balance',
+          type: 'warning',
+          icon: '📉',
+          title: 'Saldo mensile negativo',
+          body: kpis.isIncomeEstimated
+            ? `Anche stimando entrate per ${formatCurrency(kpis.projectedIncome, currency)} (finora ${formatCurrency(kpis.ordinaryIncome, currency)}), le uscite superano il saldo previsto`
+            : `Le uscite superano le entrate questo mese`,
+        })
+      }
     }
 
     return items

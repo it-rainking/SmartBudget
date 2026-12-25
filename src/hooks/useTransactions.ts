@@ -4,6 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { getLocalDateString, getMonthDateRange, installmentDates, splitInstallments, PAYPAL_INSTALLMENT_COUNT } from '@/lib/utils'
 import type { Transaction, TransactionFormData } from '@/types'
+import { referenceIncome, resolveMonthIncome } from '@/lib/finance/monthly'
 import type { PlanExpense } from '@/lib/kakebo'
 
 interface TransactionFilters {
@@ -279,31 +280,6 @@ export function useDeleteInstallmentPlan() {
   })
 }
 
-// Media robusta di una serie di valori, esclusi gli outlier (metodo IQR/Tukey).
-// Con meno di 3 valori non ci sono abbastanza dati per distinguere un outlier
-// da una variazione normale, quindi si usa la media semplice.
-function trimmedAverage(values: number[]): number {
-  if (values.length === 0) return 0
-  if (values.length < 3) {
-    return values.reduce((a, b) => a + b, 0) / values.length
-  }
-  const sorted = [...values].sort((a, b) => a - b)
-  const quartile = (arr: number[], q: number) => {
-    const pos = (arr.length - 1) * q
-    const base = Math.floor(pos)
-    const rest = pos - base
-    return arr[base + 1] !== undefined ? arr[base] + rest * (arr[base + 1] - arr[base]) : arr[base]
-  }
-  const q1 = quartile(sorted, 0.25)
-  const q3 = quartile(sorted, 0.75)
-  const iqr = q3 - q1
-  const lower = q1 - 1.5 * iqr
-  const upper = q3 + 1.5 * iqr
-  const filtered = values.filter((v) => v >= lower && v <= upper)
-  const finalValues = filtered.length > 0 ? filtered : values
-  return finalValues.reduce((a, b) => a + b, 0) / finalValues.length
-}
-
 // Monthly KPIs
 /**
  * Somma con segno (entrate +, il resto −) di tutte le transazioni con data
@@ -411,9 +387,10 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         ordinaryBalance: 0,
         exceptionalIncome: 0,
         exceptionalExpenses: 0,
-        incomePercent: 0,
-        expensePercent: 0,
-        savingsPercent: 0,
+        // Quote sulle entrate effettive; null = non calcolabile (mai 0%)
+        expenseShare: null as number | null,
+        savingsShare: null as number | null,
+        debtShare: null as number | null,
         // Spese ordinarie del mese precedente (base del confronto)
         prevMonthExpenses: 0,
         prevMonthExceptionalExpenses: 0,
@@ -425,7 +402,10 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         topCategoryId: null as string | null,
         categoryBreakdown,
         exceptionalByCategory,
+        // Entrata mensile tipica (0 = storico assente o irregolare)
         projectedIncome: 0,
+        // Entrate usate per saldo netto, portamonete e percentuali
+        effectiveIncome: 0,
         isIncomeEstimated: false,
         // Saldo disponibile: denaro effettivamente in cassa a inizio e fine
         // mese, più la curva giorno per giorno. Concetto distinto da `balance`
@@ -489,32 +469,34 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         }
       })
 
-      // Entrata mensile storica (media robusta degli ultimi 12 mesi, esclusi
-      // outlier e movimenti marcati come eccezionali). Finché il mese corrente
-      // non ha entrate ordinarie registrate (es. lo stipendio arriva a fine
-      // mese), la si usa come entrata "attesa" per il saldo netto, evitando un
-      // falso allarme di saldo negativo a metà mese.
-      const monthlyIncomeMap: Record<string, number> = {}
-      hist.data?.forEach((t) => {
-        const key = t.date.slice(0, 7)
-        monthlyIncomeMap[key] = (monthlyIncomeMap[key] || 0) + Number(t.amount)
-      })
-      kpis.projectedIncome = trimmedAverage(Object.values(monthlyIncomeMap))
-      kpis.isIncomeEstimated = kpis.ordinaryIncome === 0 && kpis.projectedIncome > 0
-
-      const effectiveOrdinaryIncome = kpis.isIncomeEstimated ? kpis.projectedIncome : kpis.ordinaryIncome
-      const effectiveIncome = effectiveOrdinaryIncome + kpis.exceptionalIncome
-      kpis.balance = effectiveIncome - kpis.totalExpenses - kpis.totalSavings - kpis.totalDebts
+      // Entrate del mese: registrate, oppure l'entrata tipica dei mesi chiusi
+      // finché lo stipendio non è arrivato. Regole in src/lib/finance/monthly.ts.
+      const monthKey = startDate.slice(0, 7)
+      const currentMonthKey = today.slice(0, 7)
+      kpis.projectedIncome = referenceIncome(
+        hist.data ?? [],
+        monthKey < currentMonthKey ? monthKey : currentMonthKey,
+      )
+      const resolved = resolveMonthIncome(
+        {
+          ordinaryIncome: kpis.ordinaryIncome,
+          exceptionalIncome: kpis.exceptionalIncome,
+          expenses: kpis.totalExpenses,
+          savings: kpis.totalSavings,
+          debts: kpis.totalDebts,
+        },
+        { reference: kpis.projectedIncome, month: monthKey, today },
+      )
+      kpis.isIncomeEstimated = resolved.isEstimated
+      kpis.effectiveIncome = resolved.income
+      kpis.balance = resolved.balance
+      kpis.expenseShare = resolved.expenseShare
+      kpis.savingsShare = resolved.savingsShare
+      kpis.debtShare = resolved.debtShare
       // Saldo "a condizioni normali": ignora sia le entrate sia le spese una tantum
-      kpis.ordinaryBalance = effectiveOrdinaryIncome - kpis.ordinaryExpenses - kpis.ordinarySavings - kpis.ordinaryDebts
+      kpis.ordinaryBalance = resolved.ordinaryIncome - kpis.ordinaryExpenses - kpis.ordinarySavings - kpis.ordinaryDebts
       // La media giornaliera descrive il ritmo di spesa abituale: niente una tantum
       kpis.dailyAverage = kpis.ordinaryExpenses / elapsedDays
-
-      if (kpis.totalIncome > 0) {
-        kpis.expensePercent = Math.round((kpis.totalExpenses / kpis.totalIncome) * 100)
-        kpis.savingsPercent = Math.round((kpis.totalSavings / kpis.totalIncome) * 100)
-        kpis.incomePercent = 100
-      }
 
       // Delta mese su mese calcolato solo sulle spese ordinarie: una spesa
       // straordinaria non deve far sembrare il mese fuori controllo.
