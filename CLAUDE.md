@@ -56,7 +56,7 @@ tests/          vitest: finance, investments, installments, duplicates, kakebo, 
 ## Regole di dominio (non ovvie)
 
 - **Eccezionali** (`is_exceptional`): contano nei totali reali, **esclusi** da trend/medie/budget/alert/insight AI (serie `ordinary*`).
-- **Entrate del mese e percentuali** (`src/lib/finance/monthly.ts`, testata): base unica `effectiveIncome`. Stima (mediana dei mesi chiusi) solo nel mese in corso/futuro con entrate < 80% del tipico; quote `null` → "—" se le entrate sono < 10% delle uscite. Mai dividere per `totalIncome` nei componenti.
+- **Entrate del mese e percentuali** (`src/lib/finance/monthly.ts`, testata): base unica `effectiveIncome`. Stima (mediana dei mesi chiusi) solo nel mese in corso/futuro con entrate < 80% del tipico; quote `null` → "—" se le entrate sono < 10% delle uscite. Variazioni sempre con `describeChange`. Mai calcolare percentuali su entrate o mese precedente nei componenti.
 - **Saldo netto vs disponibile**: `balance` = flusso del mese (può usare stime di stipendio); `openingBalance/closingBalance/dailyBalances` = stock reale da `initial_balance`, **mai** basato su stime.
 - **Rate PayPal**: ogni rata è una normale riga in `transactions` (stesso `installment_plan_id`); "addebitata" = `date <= oggi`, calcolato lato client. Il numero di rate viene da `installment_count`.
 - **Spese ricorrenti**: modello in `recurring_expenses`; le occorrenze sono righe `transactions` con `recurring_expense_id`. Generazione idempotente (`useEnsureCurrentMonthRecurring`, backfill fino a 24 mesi). Eliminare un modello non tocca lo storico.

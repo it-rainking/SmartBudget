@@ -329,7 +329,7 @@ Usare sempre `date.split('-')` invece di `new Date(date)` per estrarre mese/anno
 Una transazione marcata come eccezionale è una tantum (acquisto auto, rimborso, bonus). Regola generale: **conta nei totali reali, non conta nelle statistiche di andamento**.
 
 Esclusa da:
-- `useMonthlyKPIs`: `dailyAverage`, `deltaExpensePercent`, `prevMonthExpenses`, media storica delle entrate (`projectedIncome`), `ordinaryBalance`
+- `useMonthlyKPIs`: `dailyAverage`, `ordinaryExpensesToDate` e `prevMonthExpensesToDate` (variazione sul mese precedente), `prevMonthExpenses`, media storica delle entrate (`projectedIncome`), `ordinaryBalance`
 - `useAnnualData`: serie `ordinary*` usate da grafici, mesi notevoli e confronto anno su anno (`/dashboard/annuale` ha un toggle reale/ordinario, default ordinario)
 - `useBudget.useActualAmountsByCategory`: ritorna `{ actuals, exceptional }` — `actuals` è al netto degli eccezionali
 - `useNotifications`: alert "budget superato" e "saldo negativo"
@@ -349,6 +349,8 @@ Due concetti distinti in `useMonthlyKPIs`, da non confondere:
 - *Entrata tipica* (`referenceIncome`): mediana delle entrate ordinarie dei mesi chiusi (fino a 12, dal primo con entrate, mesi vuoti = 0). Vale 0 se lo scarto mediano supera il 25%: con entrate irregolari non si stima.
 - *Stima*: solo mese in corso e futuri, se le ordinarie registrate sono sotto l'80% dell'entrata tipica. Mai nei mesi chiusi.
 - *Percentuali*: `null` (a schermo "—", mai "0%") se le entrate sono sotto il 10% di spese + risparmi + debiti; oltre il 200% diventano "3,4 volte" (`formatShare`).
+- *Variazioni* (`describeChange`, usata da dashboard mensile, annuale, notifiche e fatti AI): "+24%"; "×3,8" oltre il +200%; differenza in valuta se la base è sotto il 10% del valore attuale. A mese in corso si confronta lo stesso giorno, a mese finito tutto il mese precedente (`comparisonDay`); i movimenti con data futura non contano.
+- *AI*: `buildFacts` usa le stesse entrate e la stessa formula del portamonete (`incomeHistory` = 12 mesi, come la dashboard). Se le entrate mancano e non sono stimabili, niente fatto sul budget (`context.incomeMissing`). La proiezione comprende le spese già registrate con data futura.
 
 `dailyBalances` è la curva giorno per giorno del mese selezionato; nel mese corrente la pagina la tronca a oggi per non far sembrare una previsione la linea piatta fino a fine mese.
 

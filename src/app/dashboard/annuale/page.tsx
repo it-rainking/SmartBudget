@@ -6,6 +6,7 @@ import { Line, Bar } from '@/components/charts/LazyCharts'
 import { DashboardLayout } from '@/components/DashboardLayout'
 import { useAnnualData, type MonthlyAnnualData } from '@/hooks/useAnnualData'
 import { useSettings } from '@/hooks/useSettings'
+import { describeChange } from '@/lib/finance/monthly'
 import { formatCurrency } from '@/lib/utils'
 
 // Campi numerici di un mese usati dalle card "mesi notevoli"
@@ -289,9 +290,6 @@ export default function DashboardAnnualePage() {
 
         {/* Anno precedente: confronto delta */}
         {!isLoading && hasData && prevData && (prevData.totals.income > 0 || prevData.totals.expenses > 0) && (() => {
-          const delta = (curr: number, prev: number) =>
-            prev > 0 ? Math.round(((curr - prev) / prev) * 100) : null
-
           // Il confronto anno su anno segue la modalità scelta: di default
           // esclude i movimenti eccezionali, che falserebbero la variazione %.
           const items = [
@@ -315,19 +313,23 @@ export default function DashboardAnnualePage() {
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-4 divide-x divide-zinc-100 dark:divide-zinc-700">
                 {items.map(item => {
-                  const d = delta(item.curr, item.prev)
+                  // Percentuale, "×3,8" o differenza in valuta se la base è trascurabile
+                  const text = describeChange(item.curr, item.prev, fmt, { signed: false })
+                  const flat = text === '0%'
+                  const up = item.curr > item.prev
+                  const good = item.label === 'Spese' ? !up : up
                   return (
                     <div key={item.label} className="px-5 py-4">
                       <p className="text-xs text-zinc-500 dark:text-zinc-400 mb-1">{item.label}</p>
                       <p className={`text-sm font-bold ${item.color}`}>{fmt(item.curr)}</p>
                       <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">vs {fmt(item.prev)}</p>
-                      {d !== null && (
+                      {item.prev !== 0 && (
                         <span className={`inline-block mt-1 text-xs font-semibold px-1.5 py-0.5 rounded-full ${
-                          d > 0
-                            ? item.label === 'Spese' ? 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400' : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
-                            : item.label === 'Spese' ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400' : 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'
+                          flat ? 'bg-zinc-100 text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300'
+                            : good ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
+                              : 'bg-red-100 text-red-600 dark:bg-red-900/30 dark:text-red-400'
                         }`}>
-                          {d > 0 ? '▲' : '▼'} {Math.abs(d)}%
+                          {flat ? '=' : up ? '▲' : '▼'} {text}
                         </span>
                       )}
                     </div>

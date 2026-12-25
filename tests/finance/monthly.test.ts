@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  formatShare, formatShareOfIncome, isIncomeMeaningful, referenceIncome, resolveMonthIncome,
+  comparisonDay, describeChange, historyCutoff, relativeChange, formatShare, formatShareOfIncome, isIncomeMeaningful, referenceIncome, resolveMonthIncome,
 } from '@/lib/finance/monthly'
 
 const today = '2026-12-24'
@@ -125,5 +125,34 @@ describe('formati', () => {
     expect(isIncomeMeaningful(100, 1000)).toBe(true)
     expect(isIncomeMeaningful(99, 1000)).toBe(false)
     expect(isIncomeMeaningful(0, 0)).toBe(false)
+  })
+})
+
+describe('variazioni', () => {
+  const eur = (n: number) => `${n.toFixed(2)} €`
+  it('relativeChange: null se la base è assente o sotto il 10% del valore attuale', () => {
+    expect(relativeChange(150, 100)).toBeCloseTo(0.5)
+    expect(relativeChange(1927.58, 0.5)).toBeNull()
+    expect(relativeChange(100, 0)).toBeNull()
+    expect(relativeChange(100, -50)).toBeNull()
+    expect(relativeChange(-5000, 100)).toBeNull()
+  })
+  it('describeChange sceglie percentuale, moltiplicatore o valuta', () => {
+    expect(describeChange(1927.58, 861.79, eur)).toBe('+124%')
+    expect(describeChange(1500, 1800, eur)).toBe('-17%')
+    expect(describeChange(1500, 1800, eur, { signed: false })).toBe('17%')
+    expect(describeChange(380, 100, eur)).toBe('×3,8')
+    expect(describeChange(100.5, 0.5, eur)).toBe('+100.00 €')
+    expect(describeChange(100, 100, eur)).toBe('0%')
+    expect(describeChange(99.9, 100, eur)).toBe('0%')
+    expect(describeChange(1000, -200, eur)).toBe('+1200.00 €')
+  })
+  it('comparisonDay: mese finito contro tutto il precedente', () => {
+    expect(comparisonDay(28, 28)).toBe(31)
+    expect(comparisonDay(24, 31)).toBe(24)
+  })
+  it('historyCutoff: mai oltre il mese in corso', () => {
+    expect(historyCutoff('2026-08', today)).toBe('2026-08')
+    expect(historyCutoff('2027-02', today)).toBe('2026-12')
   })
 })

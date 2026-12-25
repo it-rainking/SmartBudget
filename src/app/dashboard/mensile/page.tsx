@@ -21,7 +21,7 @@ import { useSelectedMonth } from '@/hooks/useSelectedMonth'
 import { useHorizontalSwipe } from '@/hooks/useHorizontalSwipe'
 import { formatCurrency, formatMonth, getLocalDateString, getMonthDateRange } from '@/lib/utils'
 import { computeSpendingPlan, type SpendingGroup } from '@/lib/kakebo'
-import { formatShare, formatShareOfIncome } from '@/lib/finance/monthly'
+import { describeChange, formatShare, formatShareOfIncome } from '@/lib/finance/monthly'
 import type { ExpenseCategory } from '@/types'
 import dynamic from 'next/dynamic'
 
@@ -112,7 +112,12 @@ export default function DashboardMensilePage() {
   const exceptionalIncome = kpis?.exceptionalIncome ?? 0
   const exceptionalExpenses = kpis?.exceptionalExpenses ?? 0
   const hasExceptional = exceptionalIncome > 0 || exceptionalExpenses > 0
-  const delta = kpis?.deltaExpensePercent
+  // Confronto sulle sole spese ordinarie già avvenute, a parità di giorno
+  const spentToDate = kpis?.ordinaryExpensesToDate ?? 0
+  const prevSpent = kpis?.prevMonthExpensesToDate ?? 0
+  const changeText = describeChange(spentToDate, prevSpent, fmt, { signed: false })
+  const changeTone = changeText === '0%' ? 'text-zinc-500 dark:text-zinc-400'
+    : spentToDate > prevSpent ? 'text-red-600 dark:text-red-400 font-medium' : 'text-emerald-600 dark:text-emerald-400 font-medium'
 
   return (
     <DashboardLayout>
@@ -150,10 +155,10 @@ export default function DashboardMensilePage() {
               tone="text-red-600 dark:text-red-400"
               loading={isLoading}
               title="La variazione confronta le spese ordinarie con il mese precedente allo stesso giorno del mese (movimenti eccezionali esclusi)"
-              hint={delta !== null && delta !== undefined ? (
-                <span className={delta > 0 ? 'text-red-600 dark:text-red-400 font-medium' : 'text-emerald-600 dark:text-emerald-400 font-medium'}>
-                  {delta > 0 ? '▲' : '▼'} {Math.abs(delta)}%
-                  <span className="hidden sm:inline font-normal text-zinc-500 dark:text-zinc-400"> vs mese prec. ({fmt(kpis?.prevMonthExpensesToDate ?? 0)})</span>
+              hint={prevSpent > 0 ? (
+                <span className={changeTone}>
+                  {changeText === '0%' ? '=' : spentToDate > prevSpent ? '▲' : '▼'} {changeText}
+                  <span className="hidden sm:inline font-normal text-zinc-500 dark:text-zinc-400"> vs mese prec. ({fmt(prevSpent)})</span>
                 </span>
               ) : undefined}
             />

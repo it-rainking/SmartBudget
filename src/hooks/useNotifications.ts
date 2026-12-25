@@ -8,7 +8,7 @@ import { useGoals } from '@/hooks/useGoals'
 import { useMonthlyKPIs } from '@/hooks/useTransactions'
 import { useMonthlyBudget } from '@/hooks/useBudget'
 import { useSettings } from '@/hooks/useSettings'
-import { isIncomeMeaningful } from '@/lib/finance/monthly'
+import { describeChange, isIncomeMeaningful } from '@/lib/finance/monthly'
 import { getLocalDateString, daysBetween, formatCurrency } from '@/lib/utils'
 
 export interface AppNotification {
@@ -34,6 +34,7 @@ export function useNotifications() {
 
   const notifications = useMemo<AppNotification[]>(() => {
     const items: AppNotification[] = []
+    const fmt = (n: number) => formatCurrency(n, currency)
 
     // Fatture in scadenza nei prossimi 7 giorni
     invoices?.forEach(inv => {
@@ -89,7 +90,7 @@ export function useNotifications() {
           type: 'warning',
           icon: '📊',
           title: 'Budget spese superato',
-          body: `Spese attuali superiori del ${Math.round(((kpis.ordinaryExpenses / budgetedExpenses) - 1) * 100)}% al budget`,
+          body: `${fmt(kpis.ordinaryExpenses)} di spese su ${fmt(budgetedExpenses)} pianificati (${describeChange(kpis.ordinaryExpenses, budgetedExpenses, fmt)})`,
         })
       }
     }

@@ -4,7 +4,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { getLocalDateString, getMonthDateRange, installmentDates, splitInstallments, PAYPAL_INSTALLMENT_COUNT } from '@/lib/utils'
 import type { Transaction, TransactionFormData } from '@/types'
-import { referenceIncome, resolveMonthIncome } from '@/lib/finance/monthly'
+import { comparisonDay, historyCutoff, referenceIncome, resolveMonthIncome } from '@/lib/finance/monthly'
 import type { PlanExpense } from '@/lib/kakebo'
 
 interface TransactionFilters {
@@ -329,6 +329,7 @@ export function useMonthlyKPIs(month?: number, year?: number) {
   const today = getLocalDateString()
   const isCurrentMonth = startDate.slice(0, 7) === today.slice(0, 7)
   const elapsedDays = isCurrentMonth ? Number(today.slice(8, 10)) : daysInMonth
+  const prevDayLimit = comparisonDay(elapsedDays, daysInMonth)
 
   return useQuery({
     queryKey: ['monthly_kpis', { month: m, year: y }],
@@ -394,10 +395,11 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         // Spese ordinarie del mese precedente (base del confronto)
         prevMonthExpenses: 0,
         prevMonthExceptionalExpenses: 0,
-        // Spese ordinarie del mese precedente fino allo stesso giorno del mese:
-        // è il termine di confronto di deltaExpensePercent
+        // Spese ordinarie già avvenute (a mese in corso: date fino a oggi) e
+        // loro termine di confronto nel mese precedente. I movimenti con data
+        // futura non entrano nel ritmo di spesa.
+        ordinaryExpensesToDate: 0,
         prevMonthExpensesToDate: 0,
-        deltaExpensePercent: null as number | null,
         dailyAverage: 0,
         topCategoryId: null as string | null,
         categoryBreakdown,
@@ -440,7 +442,10 @@ export function useMonthlyKPIs(month?: number, year?: number) {
               installment_plan_id: t.installment_plan_id ?? null,
             })
             if (exceptional) kpis.exceptionalExpenses += amt
-            else kpis.ordinaryExpenses += amt
+            else {
+              kpis.ordinaryExpenses += amt
+              if (Number(t.date.slice(8, 10)) <= elapsedDays) kpis.ordinaryExpensesToDate += amt
+            }
             if (t.category_id) {
               categoryBreakdown[t.category_id] = (categoryBreakdown[t.category_id] || 0) + amt
               if (exceptional) {
@@ -465,18 +470,14 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         if (t.is_exceptional) kpis.prevMonthExceptionalExpenses += amt
         else {
           kpis.prevMonthExpenses += amt
-          if (Number(t.date.slice(8, 10)) <= elapsedDays) kpis.prevMonthExpensesToDate += amt
+          if (Number(t.date.slice(8, 10)) <= prevDayLimit) kpis.prevMonthExpensesToDate += amt
         }
       })
 
       // Entrate del mese: registrate, oppure l'entrata tipica dei mesi chiusi
       // finché lo stipendio non è arrivato. Regole in src/lib/finance/monthly.ts.
       const monthKey = startDate.slice(0, 7)
-      const currentMonthKey = today.slice(0, 7)
-      kpis.projectedIncome = referenceIncome(
-        hist.data ?? [],
-        monthKey < currentMonthKey ? monthKey : currentMonthKey,
-      )
+      kpis.projectedIncome = referenceIncome(hist.data ?? [], historyCutoff(monthKey, today))
       const resolved = resolveMonthIncome(
         {
           ordinaryIncome: kpis.ordinaryIncome,
@@ -496,17 +497,7 @@ export function useMonthlyKPIs(month?: number, year?: number) {
       // Saldo "a condizioni normali": ignora sia le entrate sia le spese una tantum
       kpis.ordinaryBalance = resolved.ordinaryIncome - kpis.ordinaryExpenses - kpis.ordinarySavings - kpis.ordinaryDebts
       // La media giornaliera descrive il ritmo di spesa abituale: niente una tantum
-      kpis.dailyAverage = kpis.ordinaryExpenses / elapsedDays
-
-      // Delta mese su mese calcolato solo sulle spese ordinarie: una spesa
-      // straordinaria non deve far sembrare il mese fuori controllo.
-      // Nel mese in corso il confronto è allo stesso giorno del mese precedente.
-      if (kpis.prevMonthExpensesToDate > 0) {
-        const raw = ((kpis.ordinaryExpenses - kpis.prevMonthExpensesToDate) / kpis.prevMonthExpensesToDate) * 100
-        kpis.deltaExpensePercent = isNaN(raw) || !isFinite(raw) ? null : Math.round(raw)
-      } else {
-        kpis.deltaExpensePercent = null
-      }
+      kpis.dailyAverage = kpis.ordinaryExpensesToDate / elapsedDays
 
       let maxCat = 0
       Object.entries(categoryBreakdown).forEach(([id, amt]) => {

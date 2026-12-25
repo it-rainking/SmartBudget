@@ -126,3 +126,49 @@ export function formatShareOfIncome(share: number | null): string {
   if (share === null) return '—'
   return `${formatShare(share)} ${share > 2 ? 'le' : 'delle'} entrate`
 }
+
+/** Mese (YYYY-MM) da cui fermarsi nel leggere lo storico: contano solo i mesi chiusi */
+export function historyCutoff(month: string, today: string): string {
+  const current = today.slice(0, 7)
+  return month < current ? month : current
+}
+
+/**
+ * Ultimo giorno del mese precedente da includere nel confronto. A mese in corso
+ * è lo stesso giorno di oggi; a mese finito è tutto il mese precedente, anche
+ * se più lungo (febbraio contro tutti i 31 giorni di gennaio).
+ */
+export function comparisonDay(elapsedDays: number, daysInMonth: number): number {
+  return elapsedDays >= daysInMonth ? 31 : elapsedDays
+}
+
+/** Sotto questa quota del valore attuale, la base non regge una variazione percentuale */
+const MIN_BASE_VS_CURRENT = 0.1
+
+/** Variazione relativa (0,5 = +50%), oppure null se la base è assente o trascurabile */
+export function relativeChange(current: number, previous: number): number | null {
+  if (previous <= 0 || previous < Math.abs(current) * MIN_BASE_VS_CURRENT) return null
+  return (current - previous) / previous
+}
+
+/**
+ * Variazione pronta da mostrare: "+24%", "×3,8" oltre il +200%, oppure la
+ * differenza in valuta se la percentuale non direbbe nulla. `signed: false`
+ * toglie il segno, per chi mostra già una freccia.
+ */
+export function describeChange(
+  current: number,
+  previous: number,
+  fmt: (n: number) => string,
+  { signed = true }: { signed?: boolean } = {},
+): string {
+  const change = relativeChange(current, previous)
+  const diff = current - previous
+  if (change !== null && change > 2) {
+    return `×${(current / previous).toLocaleString('it-IT', { maximumFractionDigits: 1 })}`
+  }
+  const sign = !signed || diff === 0 ? '' : diff > 0 ? '+' : '-'
+  if (change === null) return `${sign}${fmt(Math.abs(diff))}`
+  const pct = Math.abs(Math.round(change * 100))
+  return `${pct === 0 ? '' : sign}${pct}%`
+}

@@ -98,11 +98,24 @@ export async function POST(req: Request) {
   const startDate = `${start.getFullYear()}-${String(start.getMonth() + 1).padStart(2, '0')}-01`
   const endDate = `${year}-${String(month).padStart(2, '0')}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`
 
-  const [settingsRes, catsRes, recurringRes] = await Promise.all([
+  // Stesso storico entrate della dashboard (useMonthlyKPIs): 12 mesi, senza eccezionali
+  const incomeStartDate = `${year - 1}-${String(month).padStart(2, '0')}-01`
+
+  const [settingsRes, catsRes, recurringRes, incomeRes] = await Promise.all([
     supabase.from('settings').select('currency').eq('user_id', user.id).maybeSingle(),
     supabase.from('expense_categories').select('id, name, spending_group').eq('user_id', user.id),
     supabase.from('recurring_expenses').select('id, name, amount, start_date, is_active').eq('user_id', user.id),
+    supabase
+      .from('transactions')
+      .select('date, amount')
+      .eq('user_id', user.id)
+      .eq('type', 'income')
+      .eq('is_exceptional', false)
+      .gte('date', incomeStartDate)
+      .lte('date', endDate),
   ])
+
+  if (incomeRes.error) return NextResponse.json({ error: 'Errore lettura dati' }, { status: 500 })
 
   let rows
   try {
@@ -145,6 +158,7 @@ export async function POST(req: Request) {
     txs,
     categories: (catsRes.data ?? []) as AiCategory[],
     recurring: (recurringRes.data ?? []).map((r) => ({ ...r, amount: Number(r.amount) })) as AiRecurringModel[],
+    incomeHistory: incomeRes.data ?? [],
   })
 
   // Niente di rilevante: meglio dirlo che far inventare osservazioni al modello
@@ -160,7 +174,8 @@ export async function POST(req: Request) {
     context.baselineMonths === 0
       ? 'Non ci sono mesi precedenti con cui confrontare.'
       : `Termine di confronto: media dei ${context.baselineMonths} mesi precedenti.`,
-    context.incomeEstimated ? 'Le entrate del mese non sono ancora registrate: i valori usano la media storica.' : null,
+    context.incomeEstimated ? 'Lo stipendio del mese non è ancora registrato per intero: le entrate sono stimate sul mese tipico.' : null,
+    context.incomeMissing ? 'Le entrate registrate nel mese sono assenti o trascurabili: non trarre conclusioni su budget, saldo o tasso di risparmio.' : null,
     '',
     'FATTI (ordinati per importanza decrescente):',
     ...facts.map((f) => `${f.id} [${f.kind}${f.positive ? ', positive: true' : ''}] ${f.text}`),
