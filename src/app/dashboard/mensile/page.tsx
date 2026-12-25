@@ -4,9 +4,9 @@ import { useMemo, useState } from 'react'
 import { BarChart3, Zap } from 'lucide-react'
 import { DashboardLayout } from '@/components/DashboardLayout'
 import { MonthSwitcher } from '@/components/MonthSwitcher'
-import { Card, EmptyState, KpiTile } from '@/components/ui'
+import { Card, EmptyState, KpiTile, LoadError } from '@/components/ui'
 import { BalanceHero } from '@/components/dashboard/BalanceHero'
-import { CategoryBreakdownSection, type CategoryTotal } from '@/components/dashboard/CategoryBreakdownSection'
+import { CategoryBreakdownSection } from '@/components/dashboard/CategoryBreakdownSection'
 import { IncomeSplitSection } from '@/components/dashboard/IncomeSplitSection'
 import { AiInsightsSection } from '@/components/dashboard/AiInsightsSection'
 import { InstallmentPlansSummary } from '@/components/dashboard/InstallmentPlansSummary'
@@ -15,13 +15,15 @@ import { SpendingPlanSection } from '@/components/dashboard/SpendingPlanSection'
 import { useMonthlyKPIs } from '@/hooks/useTransactions'
 import { useInstallmentPlans } from '@/hooks/useInstallments'
 import { useRecurringExpenses } from '@/hooks/useRecurringExpenses'
-import { useExpenseCategories } from '@/hooks/useCategories'
+import { useAllExpenseCategories } from '@/hooks/useCategories'
 import { useSettings } from '@/hooks/useSettings'
-import { useSelectedMonth } from '@/hooks/useSelectedMonth'
+import { formatMonthParam, useSelectedMonth } from '@/hooks/useSelectedMonth'
 import { useHorizontalSwipe } from '@/hooks/useHorizontalSwipe'
 import { formatCurrency, formatMonth, getLocalDateString, getMonthDateRange } from '@/lib/utils'
 import { computeSpendingPlan, type SpendingGroup } from '@/lib/kakebo'
-import type { ExpenseCategory } from '@/types'
+import { balanceSnapshot } from '@/lib/finance/balance'
+import { categoryTotals, topCategoryOf, type CategoryTotal } from '@/lib/finance/categories'
+import { describeChange, formatShare, formatShareOfIncome } from '@/lib/finance/monthly'
 import dynamic from 'next/dynamic'
 
 // Aperto solo al tocco su una categoria
@@ -37,11 +39,21 @@ export default function DashboardMensilePage() {
   const { month: selectedMonth, year: selectedYear, isCurrentMonth, goToPrevMonth, goToNextMonth } = useSelectedMonth()
   const swipeHandlers = useHorizontalSwipe(goToPrevMonth, () => { if (!isCurrentMonth) goToNextMonth() })
 
-  const { data: kpis, isLoading } = useMonthlyKPIs(selectedMonth, selectedYear)
-  const { data: expenseCategories } = useExpenseCategories()
+  const kpisQuery = useMonthlyKPIs(selectedMonth, selectedYear)
+  const { data: kpis, isLoading } = kpisQuery
+  const categoriesQuery = useAllExpenseCategories()
+  const { data: expenseCategories } = categoriesQuery
   const { data: settings } = useSettings()
-  const { data: installmentPlans } = useInstallmentPlans(selectedMonth, selectedYear)
-  const { data: recurringModels } = useRecurringExpenses()
+  const installmentsQuery = useInstallmentPlans(selectedMonth, selectedYear)
+  const { data: installmentPlans } = installmentsQuery
+  const recurringQuery = useRecurringExpenses()
+  const { data: recurringModels } = recurringQuery
+
+  // Senza i dati del mese (errore, oppure offline: React Query resta in pausa
+  // senza segnalare errori) si mostra un avviso, mai una pagina di zeri.
+  const failed = !isLoading && !kpis
+  // Dati secondari mancanti o aggiornamento fallito: la pagina resta, con un avviso
+  const incompleteQueries = [kpisQuery, categoriesQuery, installmentsQuery, recurringQuery].filter((q) => q.isError)
 
   const currency = settings?.currency || 'EUR'
   const fmt = (n: number) => formatCurrency(n, currency)
@@ -54,31 +66,23 @@ export default function DashboardMensilePage() {
     </>
   )
 
-  // Categoria selezionata per il dettaglio delle singole spese (modal)
-  const [detailCategory, setDetailCategory] = useState<ExpenseCategory | null>(null)
+  // Voce selezionata per il dettaglio delle singole spese (modal)
+  const [detailCategory, setDetailCategory] = useState<CategoryTotal | null>(null)
 
-  // Spese per categoria, dalla più alta
-  const categoryBreakdown = useMemo<CategoryTotal[]>(() => {
-    if (!expenseCategories || !kpis?.categoryBreakdown) return []
-    return expenseCategories
-      .filter((cat) => (kpis.categoryBreakdown[cat.id] || 0) > 0)
-      .map((cat) => ({ ...cat, total: kpis.categoryBreakdown[cat.id] || 0 }))
-      .sort((a, b) => b.total - a.total)
-  }, [expenseCategories, kpis])
+  // Spese per categoria, dalla più alta: la somma è il totale delle spese
+  const categoryBreakdown = useMemo(
+    () => (expenseCategories && kpis ? categoryTotals(kpis.expenseRows, expenseCategories) : []),
+    [expenseCategories, kpis],
+  )
+  const topCategory = topCategoryOf(categoryBreakdown)
 
-  const topCategory = categoryBreakdown[0] ?? null
-
-  // Finché il mese non ha entrate registrate, si mostra la stima storica
-  // (in giallo) al posto dello zero reale; appena arriva un'entrata vera,
-  // subentra il valore reale (in verde).
+  // Una sola base per entrate, saldo netto, portamonete e percentuali: quella
+  // registrata, o la stima (in giallo) finché lo stipendio non è arrivato.
+  // Vedi src/lib/finance/monthly.ts.
   const isIncomeEstimated = !!kpis?.isIncomeEstimated
-  const displayIncome = isIncomeEstimated ? (kpis?.projectedIncome ?? 0) : (kpis?.totalIncome ?? 0)
+  const income = kpis?.effectiveIncome ?? 0
+  const savingsShare = kpis?.savingsShare ?? null
 
-  // Portamonete Kakebo. Entrate: le stesse del saldo netto (stima storica
-  // finché lo stipendio non è registrato, eccezionali inclusi).
-  const planIncome = isIncomeEstimated
-    ? (kpis?.projectedIncome ?? 0) + (kpis?.exceptionalIncome ?? 0)
-    : (kpis?.totalIncome ?? 0)
   const spendingPlan = useMemo(() => {
     if (!kpis) return null
     const groupByCategory: Record<string, SpendingGroup | null> = {}
@@ -93,7 +97,7 @@ export default function DashboardMensilePage() {
     return computeSpendingPlan({
       month: selectedMonth,
       year: selectedYear,
-      income: planIncome,
+      income,
       savings: kpis.totalSavings,
       debts: kpis.totalDebts,
       expenses: kpis.expenseRows,
@@ -101,21 +105,27 @@ export default function DashboardMensilePage() {
       plannedFixed,
       today: getLocalDateString(),
     })
-  }, [kpis, expenseCategories, recurringModels, selectedMonth, selectedYear, planIncome])
+  }, [kpis, expenseCategories, recurringModels, selectedMonth, selectedYear, income])
 
-  const hasData = displayIncome > 0 || (kpis?.totalExpenses ?? 0) > 0 || (kpis?.totalSavings ?? 0) > 0
+  const hasData = income > 0 || (kpis?.totalExpenses ?? 0) > 0 || (kpis?.totalSavings ?? 0) > 0 || (kpis?.totalDebts ?? 0) > 0
 
-  // Curva del saldo: nel mese corrente si ferma a oggi, altrimenti una linea
-  // piatta fino a fine mese sembrerebbe una previsione.
-  const dailyBalances = kpis?.dailyBalances ?? []
-  const balanceValues = isCurrentMonth
-    ? dailyBalances.slice(0, Math.min(new Date().getDate(), dailyBalances.length))
-    : dailyBalances
+  // Nel mese corrente saldo e curva si fermano a oggi: i movimenti già
+  // inseriti con data futura compaiono solo in "previsto a fine mese".
+  const balance = balanceSnapshot(
+    { dailyBalances: kpis?.dailyBalances ?? [], openingBalance: kpis?.openingBalance ?? 0 },
+    formatMonthParam(selectedMonth, selectedYear),
+    getLocalDateString(),
+  )
 
   const exceptionalIncome = kpis?.exceptionalIncome ?? 0
   const exceptionalExpenses = kpis?.exceptionalExpenses ?? 0
   const hasExceptional = exceptionalIncome > 0 || exceptionalExpenses > 0
-  const delta = kpis?.deltaExpensePercent
+  // Confronto sulle sole spese ordinarie già avvenute, a parità di giorno
+  const spentToDate = kpis?.ordinaryExpensesToDate ?? 0
+  const prevSpent = kpis?.prevMonthExpensesToDate ?? 0
+  const changeText = describeChange(spentToDate, prevSpent, fmt, { signed: false })
+  const changeTone = changeText === '0%' ? 'text-zinc-500 dark:text-zinc-400'
+    : spentToDate > prevSpent ? 'text-red-600 dark:text-red-400 font-medium' : 'text-emerald-600 dark:text-emerald-400 font-medium'
 
   return (
     <DashboardLayout>
@@ -127,25 +137,39 @@ export default function DashboardMensilePage() {
           <MonthSwitcher />
         </div>
 
+        {failed && (
+          <LoadError
+            title="Non riesco a caricare i dati del mese"
+            description="I tuoi movimenti non sono stati modificati. Controlla la connessione e riprova."
+            onRetry={() => { kpisQuery.refetch(); incompleteQueries.forEach((q) => q.refetch()) }}
+          />
+        )}
+        {!failed && incompleteQueries.length > 0 && (
+          <LoadError
+            title="Alcuni dati potrebbero essere incompleti o non aggiornati"
+            description="Una parte delle informazioni non si è caricata."
+            onRetry={() => incompleteQueries.forEach((q) => q.refetch())}
+          />
+        )}
+
+        {!failed && <>
         {/* 1-2. Saldo disponibile + entrate / spese / risparmi */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 sm:gap-4 lg:gap-6">
           <BalanceHero
             className="lg:col-span-2"
             loading={isLoading}
             openingBalance={kpis?.openingBalance ?? 0}
-            closingBalance={kpis?.closingBalance ?? 0}
-            balanceValues={balanceValues}
-            isCurrentMonth={isCurrentMonth}
+            snapshot={balance}
             currency={currency}
           />
           <div className="grid grid-cols-3 lg:grid-cols-1 gap-2 sm:gap-4">
             <KpiTile
               label={isIncomeEstimated ? 'Entrate (stima)' : 'Entrate'}
-              value={fmtTile(displayIncome)}
+              value={fmtTile(income)}
               tone={isIncomeEstimated ? 'text-amber-500' : 'text-emerald-600 dark:text-emerald-400'}
               loading={isLoading}
-              title={isIncomeEstimated ? 'Stima basata sulla media storica, in attesa di nuove entrate' : undefined}
-              hint={isIncomeEstimated ? <span className="text-amber-600 dark:text-amber-400">media storica</span> : undefined}
+              title={isIncomeEstimated ? 'Entrata tipica dei mesi precedenti, usata finché lo stipendio del mese non è registrato' : undefined}
+              hint={isIncomeEstimated ? <span className="text-amber-700 dark:text-amber-400">incassati {fmt(kpis?.totalIncome ?? 0)}</span> : undefined}
             />
             <KpiTile
               label="Spese"
@@ -153,10 +177,10 @@ export default function DashboardMensilePage() {
               tone="text-red-600 dark:text-red-400"
               loading={isLoading}
               title="La variazione confronta le spese ordinarie con il mese precedente allo stesso giorno del mese (movimenti eccezionali esclusi)"
-              hint={delta !== null && delta !== undefined ? (
-                <span className={delta > 0 ? 'text-red-600 dark:text-red-400 font-medium' : 'text-emerald-600 dark:text-emerald-400 font-medium'}>
-                  {delta > 0 ? '▲' : '▼'} {Math.abs(delta)}%
-                  <span className="hidden sm:inline font-normal text-zinc-500 dark:text-zinc-400"> vs mese prec. ({fmt(kpis?.prevMonthExpensesToDate ?? 0)})</span>
+              hint={prevSpent > 0 ? (
+                <span className={changeTone}>
+                  {changeText === '0%' ? '=' : spentToDate > prevSpent ? '▲' : '▼'} {changeText}
+                  <span className="hidden sm:inline font-normal text-zinc-500 dark:text-zinc-400"> vs mese prec. ({fmt(prevSpent)})</span>
                 </span>
               ) : undefined}
             />
@@ -165,7 +189,7 @@ export default function DashboardMensilePage() {
               value={fmtTile(kpis?.totalSavings ?? 0)}
               tone="text-blue-600 dark:text-blue-400"
               loading={isLoading}
-              hint={(kpis?.savingsPercent ?? 0) > 0 ? <>{kpis?.savingsPercent}%<span className="hidden sm:inline"> delle entrate</span></> : undefined}
+              hint={savingsShare ? <><span className="sm:hidden">{formatShare(savingsShare)}</span><span className="hidden sm:inline">{formatShareOfIncome(savingsShare)}{isIncomeEstimated && ' stimate'}</span></> : undefined}
             />
           </div>
         </div>
@@ -200,8 +224,10 @@ export default function DashboardMensilePage() {
             />
             <SecondaryStat
               label="Tasso di risparmio"
-              value={`${kpis?.savingsPercent ?? 0}%`}
-              hint="sulle entrate"
+              value={formatShare(savingsShare)}
+              hint={savingsShare === null
+                ? income > 0 ? 'entrate troppo basse per il calcolo' : 'nessuna entrata registrata'
+                : isIncomeEstimated ? 'su entrate stimate' : 'sulle entrate'}
             />
             <SecondaryStat
               label="Categoria top"
@@ -219,7 +245,7 @@ export default function DashboardMensilePage() {
                 className="lg:col-span-2"
                 plan={spendingPlan}
                 month={selectedMonth}
-                income={planIncome}
+                income={income}
                 isIncomeEstimated={isIncomeEstimated}
                 savings={kpis?.totalSavings ?? 0}
                 debts={kpis?.totalDebts ?? 0}
@@ -231,18 +257,19 @@ export default function DashboardMensilePage() {
               className="lg:col-span-2"
               categories={categoryBreakdown}
               totalExpenses={kpis?.totalExpenses ?? 0}
-              exceptionalByCategory={kpis?.exceptionalByCategory ?? {}}
+              loadFailed={!expenseCategories}
               currency={currency}
               onSelect={setDetailCategory}
             />
             <IncomeSplitSection
-              income={displayIncome}
+              income={income}
               isIncomeEstimated={isIncomeEstimated}
-              totalIncome={kpis?.totalIncome ?? 0}
               totalExpenses={kpis?.totalExpenses ?? 0}
               totalSavings={kpis?.totalSavings ?? 0}
-              expensePercent={kpis?.expensePercent ?? 0}
-              savingsPercent={kpis?.savingsPercent ?? 0}
+              totalDebts={kpis?.totalDebts ?? 0}
+              expenseShare={kpis?.expenseShare ?? null}
+              savingsShare={savingsShare}
+              debtShare={kpis?.debtShare ?? null}
               currency={currency}
             />
             {kpis && <AiInsightsSection month={selectedMonth} year={selectedYear} />}
@@ -273,6 +300,7 @@ export default function DashboardMensilePage() {
             />
           </Card>
         )}
+        </>}
       </div>
 
       {detailCategory && (
@@ -281,7 +309,6 @@ export default function DashboardMensilePage() {
           month={selectedMonth}
           year={selectedYear}
           currency={currency}
-          totalForCategory={kpis?.categoryBreakdown[detailCategory.id] ?? 0}
           onClose={() => setDetailCategory(null)}
         />
       )}

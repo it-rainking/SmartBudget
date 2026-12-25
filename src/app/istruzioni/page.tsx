@@ -117,7 +117,8 @@ const sections: Section[] = [
               <li>Selezione anno con navigazione avanti/indietro</li>
               <li>Grafico a linee del trend 12 mesi</li>
               <li>Grafico a barre confronto entrate/uscite mensili</li>
-              <li>Highlights: mese migliore, peggiore, totali anno</li>
+              <li>Mese migliore e peggiore fra quelli conclusi, picchi di entrate e spese</li>
+              <li>Confronto con l&apos;anno precedente, a parità di periodo se l&apos;anno è in corso</li>
             </ul>
           </div>
         </div>

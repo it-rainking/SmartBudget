@@ -36,12 +36,12 @@ src/hooks/      un hook React Query per dominio (useTransactions, useRecurringEx
 src/lib/        supabase(.ts|-server.ts), utils, kakebo, duplicates, installments, pension/, investments/, prices/,
                 import/ (estratti Fineco/Revolut: parser, regole, doppioni), ai/ (facts.ts: fatti calcolati per /api/ai/insights; claude.ts: client Anthropic con tool use)
 src/types/      database.ts (Supabase), index.ts (dominio), investments.ts
-tests/          vitest: investments, installments, duplicates, kakebo, pension, import, ai, categories
+tests/          vitest: finance, supabase, investments, installments, duplicates, kakebo, pension, import, ai, categories, goals
 ```
 
 ## Convenzioni
 
-- **Data fetching**: solo React Query (`staleTime` 5 min, `retry` 1, no refocus). Chiavi: `['transactions', {month, year, ...}]`, `['monthly_kpis', m, y]`, `['annual_data', y]`, `['settings']`, `['recurring_expenses']`, `['investments_summary']`, ecc. Mutation → `invalidateQueries` in `onSuccess`.
+- **Data fetching**: solo React Query (`staleTime` 5 min, `retry` 1 ma non sugli errori di rete, che Supabase ha già ritentato; no refocus). Dati non caricati → `LoadError` da `@/components/ui`, mai valori a zero né form con i default. Chiavi: `['transactions', {month, year, ...}]`, `['monthly_kpis', m, y]`, `['annual_data', y]`, `['settings']`, `['recurring_expenses']`, `['investments_summary']`, ecc. Mutation → `invalidateQueries` in `onSuccess`.
 - **Toast**: `useToast().showToast(msg, 'success'|'error'|'info')` (provider in `Providers.tsx`, funziona ovunque).
 - **Valuta**: `formatCurrency(n, settings?.currency || 'EUR')`.
 - **Date**: `date.split('-')` su stringhe `YYYY-MM-DD`, mai `new Date(date)` (problemi fuso). `getMonthDateRange(month, year)` in `utils.ts`.
@@ -56,11 +56,15 @@ tests/          vitest: investments, installments, duplicates, kakebo, pension, 
 ## Regole di dominio (non ovvie)
 
 - **Eccezionali** (`is_exceptional`): contano nei totali reali, **esclusi** da trend/medie/budget/alert/insight AI (serie `ordinary*`).
-- **Saldo netto vs disponibile**: `balance` = flusso del mese (può usare stime di stipendio); `openingBalance/closingBalance/dailyBalances` = stock reale da `initial_balance`, **mai** basato su stime.
+- **Entrate del mese e percentuali** (`src/lib/finance/monthly.ts`, testata): base unica `effectiveIncome`. Stima (mediana dei mesi chiusi) solo nel mese in corso/futuro con entrate < 80% del tipico; quote `null` → "—" se le entrate sono < 10% delle uscite. Variazioni sempre con `describeChange`. Mai calcolare percentuali su entrate o mese precedente nei componenti.
+- **Saldo netto vs disponibile**: `balance` = flusso del mese (può usare stime di stipendio); `openingBalance/dailyBalances` = stock reale da `initial_balance`, **mai** basato su stime. Nel mese corrente si ferma a oggi; i movimenti con data futura vanno in "previsto a fine mese" (`balanceSnapshot`).
+- **Spese per categoria**: `categoryTotals`, la somma delle voci è sempre il totale spese. `useAllExpenseCategories` per leggere lo storico, `useExpenseCategories` (solo attive) per i form.
+- **Dashboard annuale**: `aggregateYear` in `src/lib/finance/annual.ts` (testata). Debiti nel saldo; anno in corso confrontato allo stesso giorno (`toDate`); mese migliore/peggiore solo fra i mesi conclusi con movimenti.
 - **Rate PayPal**: ogni rata è una normale riga in `transactions` (stesso `installment_plan_id`); "addebitata" = `date <= oggi`, calcolato lato client. Il numero di rate viene da `installment_count`.
 - **Spese ricorrenti**: modello in `recurring_expenses`; le occorrenze sono righe `transactions` con `recurring_expense_id`. Generazione idempotente (`useEnsureCurrentMonthRecurring`, backfill fino a 24 mesi). Eliminare un modello non tocca lo storico.
 - **Portamonete Kakebo**: logica pura in `src/lib/kakebo.ts` (budget variabile = entrate − fisse − risparmi − debiti).
-- **Investimenti**: controvalore = `quantità × prezzo / price_divisor`; prezzo con precedenza `market` > `manual` > `cost`; posizioni in valuta senza cambio **escluse** dai totali, mai sommare valute diverse. `holdings` sostituite integralmente a ogni import CSV.
+- **Investimenti**: controvalore = `quantità × prezzo / price_divisor`; prezzo con precedenza `market` > `manual` > `cost`; posizioni in valuta senza cambio **escluse** dai totali, mai sommare valute diverse. Prezzo convertito dalla valuta di quotazione (anche pence) a quella della posizione; tutto in `src/lib/investments/summary.ts` (testata). `holdings` sostituite integralmente a ogni import CSV.
+- **Obiettivi**: percentuale (per difetto), scadenza e progresso complessivo solo da `src/lib/goals.ts` (testata).
 - **Invoice status**: `overdue` calcolato lato client (`applyDynamicStatus`).
 - **Import CSV/OFX**: categorie risolte per nome case-insensitive; senza match → "Non categorizzato" (spese) o badge ⚠️ in anteprima.
 - **Import estratti Fineco/Revolut** (`src/lib/import/`): regole di scarto (giroconti, addebito carta, compravendita titoli) e doppioni via `external_id` (UNIQUE `user_id, external_id`, migrazione `migrate_import_source.sql`); CSV Revolut salvato da Excel = importi ×100, corretti e verificati sulla catena dei saldi.

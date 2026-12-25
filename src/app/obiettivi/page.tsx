@@ -6,9 +6,10 @@ import { DashboardLayout } from '@/components/DashboardLayout'
 import { useGoals, useCreateGoal, useUpdateGoal, useAddGoalProgress, useCompleteGoal, useDeleteGoal } from '@/hooks/useGoals'
 import { useSettings } from '@/hooks/useSettings'
 import { useToast } from '@/components/Toast'
-import { formatCurrency } from '@/lib/utils'
+import { formatCurrency, getLocalDateString } from '@/lib/utils'
+import { formatGoalPercent, goalDeadline, goalPercent, isGoalReached, monthsLeft, overallProgress } from '@/lib/goals'
 import type { GoalType, Goal } from '@/types'
-import { Modal } from '@/components/ui/Modal'
+import { LoadError, Modal } from '@/components/ui'
 
 const TYPE_LABELS: Record<GoalType, string> = {
   saving: 'Risparmio',
@@ -33,6 +34,7 @@ interface ProgressForm {
   goalId: string
   amount: string
   currentAmount: number
+  targetAmount: number
 }
 
 const emptyForm: NewGoalForm = {
@@ -45,7 +47,8 @@ const emptyForm: NewGoalForm = {
 }
 
 export default function ObiettiviPage() {
-  const { data: goals, isLoading } = useGoals()
+  const goalsQuery = useGoals()
+  const { data: goals, isLoading } = goalsQuery
   const { data: settings } = useSettings()
   const createGoal = useCreateGoal()
   const updateGoal = useUpdateGoal()
@@ -72,8 +75,8 @@ export default function ObiettiviPage() {
 
   const activeGoals = goals?.filter(g => !g.is_completed) ?? []
   const completedGoals = goals?.filter(g => g.is_completed) ?? []
-  const totalTarget = activeGoals.reduce((s, g) => s + g.target_amount, 0)
-  const totalSaved = activeGoals.reduce((s, g) => s + g.current_amount, 0)
+  const overall = overallProgress(activeGoals)
+  const today = getLocalDateString()
 
   // Apre il modal in modalità modifica pre-popolando i campi
   function openEditForm(goal: Goal) {
@@ -100,7 +103,8 @@ export default function ObiettiviPage() {
     e.preventDefault()
     const target = parseFloat(form.target_amount)
     const current = parseFloat(form.current_amount || '0')
-    if (!form.name || isNaN(target) || target <= 0) return
+    if (!form.name || isNaN(target) || target <= 0 || isNaN(current)) return
+    const reached = isGoalReached({ current_amount: current, target_amount: target })
 
     if (editingGoal) {
       try {
@@ -108,8 +112,14 @@ export default function ObiettiviPage() {
           id: editingGoal.id,
           data: {
             name: form.name,
+            type: form.type,
             target_amount: target,
-            ...(form.deadline ? { deadline: form.deadline } : {}),
+            current_amount: current,
+            deadline: form.deadline || null,
+            description: form.description || null,
+            // Cambiando gli importi un obiettivo può raggiungersi o riaprirsi
+            is_completed: reached,
+            completed_at: reached ? editingGoal.completed_at ?? new Date().toISOString() : null,
           },
         })
         showToast('Obiettivo modificato', 'success')
@@ -128,8 +138,8 @@ export default function ObiettiviPage() {
         current_amount: current,
         deadline: form.deadline || null,
         description: form.description || null,
-        is_completed: current >= target,
-        completed_at: current >= target ? new Date().toISOString() : null,
+        is_completed: reached,
+        completed_at: reached ? new Date().toISOString() : null,
         category_id: null,
         icon: null,
         color: null,
@@ -149,21 +159,22 @@ export default function ObiettiviPage() {
     if (isNaN(amount) || amount <= 0) return
 
     try {
-      await addProgress.mutateAsync({
+      const goal = await addProgress.mutateAsync({
         id: progressModal.goalId,
         amount,
         currentAmount: progressModal.currentAmount,
+        targetAmount: progressModal.targetAmount,
       })
-      showToast('Progresso aggiunto', 'success')
+      showToast(goal.is_completed ? 'Obiettivo raggiunto!' : 'Progresso aggiunto', 'success')
       setProgressModal(null)
     } catch {
       showToast('Errore durante l\'aggiornamento', 'error')
     }
   }
 
-  async function handleComplete(id: string, targetAmount: number) {
+  async function handleComplete(id: string, currentAmount: number) {
     try {
-      await completeGoal.mutateAsync({ id, targetAmount })
+      await completeGoal.mutateAsync({ id, currentAmount })
       showToast('Obiettivo completato!', 'success')
     } catch {
       showToast('Errore', 'error')
@@ -180,16 +191,6 @@ export default function ObiettiviPage() {
       setConfirmDeleteGoalId(null)
     }
   }
-
-  function daysUntil(deadline: string | null): number | null {
-    if (!deadline) return null
-    const [y, m, d] = deadline.split('-').map(Number)
-    const deadlineDate = new Date(y, m - 1, d)
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
-    return Math.ceil((deadlineDate.getTime() - today.getTime()) / 86400000)
-  }
-
 
   return (
     <DashboardLayout>
@@ -215,8 +216,8 @@ export default function ObiettiviPage() {
             {[
               { label: 'Obiettivi attivi', value: activeGoals.length.toString(), icon: '🎯', color: 'text-zinc-900 dark:text-white' },
               { label: 'Completati', value: completedGoals.length.toString(), icon: '✅', color: 'text-emerald-600' },
-              { label: 'Target totale', value: fmt(totalTarget), icon: '🏆', color: 'text-zinc-900 dark:text-white' },
-              { label: 'Risparmiato', value: fmt(totalSaved), icon: '💰', color: 'text-emerald-600' },
+              { label: 'Target totale', value: fmt(overall.target_amount), icon: '🏆', color: 'text-zinc-900 dark:text-white' },
+              { label: 'Versato finora', value: fmt(overall.saved), icon: '💰', color: 'text-emerald-600' },
             ].map(card => (
               <div key={card.label} className="bg-white dark:bg-zinc-800 rounded-xl p-5 shadow-sm border border-zinc-100 dark:border-zinc-700">
                 <div className="flex items-center justify-between mb-3">
@@ -230,22 +231,27 @@ export default function ObiettiviPage() {
         )}
 
         {/* Overall progress bar */}
-        {!isLoading && activeGoals.length > 0 && totalTarget > 0 && (
+        {!isLoading && activeGoals.length > 0 && overall.target_amount > 0 && (
           <div className="bg-white dark:bg-zinc-800 rounded-xl p-5 shadow-sm border border-zinc-100 dark:border-zinc-700">
             <div className="flex justify-between items-center mb-2">
               <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Progresso complessivo obiettivi attivi</span>
-              <span className="text-sm font-bold text-emerald-600">{Math.round((totalSaved / totalTarget) * 100)}%</span>
+              <span className="text-sm font-bold text-emerald-600">{formatGoalPercent(overall)}</span>
             </div>
             <div className="h-3 bg-zinc-100 dark:bg-zinc-700 rounded-full overflow-hidden">
               <div
                 className="h-full bg-emerald-500 rounded-full transition-all duration-500"
-                style={{ width: `${Math.min((totalSaved / totalTarget) * 100, 100)}%` }}
+                style={{ width: `${goalPercent(overall)}%` }}
               />
             </div>
             <div className="flex justify-between mt-1">
-              <span className="text-xs text-zinc-500 dark:text-zinc-400">{fmt(totalSaved)}</span>
-              <span className="text-xs text-zinc-500 dark:text-zinc-400">{fmt(totalTarget)}</span>
+              <span className="text-xs text-zinc-500 dark:text-zinc-400">{fmt(overall.current_amount)}</span>
+              <span className="text-xs text-zinc-500 dark:text-zinc-400">{fmt(overall.target_amount)}</span>
             </div>
+            {overall.excess > 0 && (
+              <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
+                Esclusi {fmt(overall.excess)} versati oltre il target di un obiettivo.
+              </p>
+            )}
           </div>
         )}
 
@@ -279,12 +285,20 @@ export default function ObiettiviPage() {
               </div>
             ))}
           </div>
+        ) : !goals ? (
+          <LoadError
+            title="Non riesco a caricare gli obiettivi"
+            description="Controlla la connessione e riprova."
+            onRetry={() => goalsQuery.refetch()}
+          />
         ) : filteredGoals.length > 0 ? (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
             {filteredGoals.map(goal => {
-              const pct = Math.min((goal.current_amount / goal.target_amount) * 100, 100)
-              const days = daysUntil(goal.deadline)
-              const isUrgent = days !== null && days <= 30 && !goal.is_completed
+              const pct = goalPercent(goal)
+              const reached = isGoalReached(goal)
+              const deadline = goal.deadline && !goal.is_completed && !reached ? goalDeadline(goal.deadline, today) : null
+              const isOverdue = deadline?.status === 'overdue'
+              const isUrgent = deadline?.status === 'soon'
               const goalType = goal.type as GoalType
 
               return (
@@ -293,6 +307,8 @@ export default function ObiettiviPage() {
                   className={`bg-white dark:bg-zinc-800 rounded-xl p-5 shadow-sm border transition-all ${
                     goal.is_completed
                       ? 'border-emerald-200 dark:border-emerald-800/40 opacity-80'
+                      : isOverdue
+                      ? 'border-red-300 dark:border-red-700/50'
                       : isUrgent
                       ? 'border-amber-300 dark:border-amber-600/50'
                       : 'border-zinc-100 dark:border-zinc-700'
@@ -318,7 +334,7 @@ export default function ObiettiviPage() {
                   <div className="mb-3">
                     <div className="flex justify-between text-xs mb-1">
                       <span className="text-zinc-500 dark:text-zinc-400">{fmt(goal.current_amount)}</span>
-                      <span className="font-semibold text-zinc-700 dark:text-zinc-300">{Math.round(pct)}%</span>
+                      <span className="font-semibold text-zinc-700 dark:text-zinc-300">{formatGoalPercent(goal)}</span>
                       <span className="text-zinc-500 dark:text-zinc-400">{fmt(goal.target_amount)}</span>
                     </div>
                     <div className="h-2.5 bg-zinc-100 dark:bg-zinc-700 rounded-full overflow-hidden">
@@ -330,22 +346,19 @@ export default function ObiettiviPage() {
                       />
                     </div>
                     {/* Proiezione mensile necessaria */}
-                    {goal.deadline && goal.current_amount < goal.target_amount && (() => {
-                      const today = new Date()
-                      const [dy, dm] = goal.deadline.split('-').map(Number)
-                      const deadline = new Date(dy, dm - 1, 1)
-                      const rawMonthsLeft = (deadline.getFullYear() - today.getFullYear()) * 12 + (deadline.getMonth() - today.getMonth())
-                      if (rawMonthsLeft <= 0) {
-                        return (
-                          <p className="text-xs text-red-500 dark:text-red-400 mt-1">
-                            Scadenza superata: obiettivo non ancora raggiunto
-                          </p>
-                        )
-                      }
-                      const needed = (goal.target_amount - goal.current_amount) / rawMonthsLeft
+                    {!goal.is_completed && reached && (
+                      <p className="text-xs text-emerald-700 dark:text-emerald-400 mt-1">
+                        Target raggiunto: segnalo come completato
+                      </p>
+                    )}
+                    {goal.deadline && deadline && (() => {
+                      const missing = fmt(goal.target_amount - goal.current_amount)
+                      const months = monthsLeft(goal.deadline, today)
                       return (
-                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-1">
-                          Risparmia {fmt(needed)}/mese per raggiungere l&apos;obiettivo
+                        <p className={`text-xs mt-1 ${isOverdue ? 'text-red-600 dark:text-red-400' : 'text-zinc-500 dark:text-zinc-400'}`}>
+                          {months > 1
+                            ? `Versa ${fmt((goal.target_amount - goal.current_amount) / months)} al mese per ${months} mesi`
+                            : isOverdue ? `Mancavano ${missing}` : `Mancano ${missing} entro la scadenza`}
                         </p>
                       )
                     })()}
@@ -353,12 +366,11 @@ export default function ObiettiviPage() {
 
                   {/* Deadline */}
                   {goal.deadline && (
-                    <div className={`flex items-center gap-1.5 mb-2 text-xs ${isUrgent ? 'text-amber-600 dark:text-amber-400 font-medium' : 'text-zinc-500 dark:text-zinc-400'}`}>
+                    <div className={`flex items-center gap-1.5 mb-2 text-xs ${isOverdue ? 'text-red-600 dark:text-red-400 font-medium' : isUrgent ? 'text-amber-600 dark:text-amber-400 font-medium' : 'text-zinc-500 dark:text-zinc-400'}`}>
                       <Calendar size={12} />
                       <span>
-                        {isUrgent && days !== null
-                          ? `Scade tra ${days} giorni`
-                          : (() => { const [y, m, d] = goal.deadline.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' }) })()
+                        {deadline?.label
+                          ?? (() => { const [y, m, d] = goal.deadline.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString('it-IT', { day: '2-digit', month: 'short', year: 'numeric' }) })()
                         }
                       </span>
                     </div>
@@ -371,13 +383,13 @@ export default function ObiettiviPage() {
                   {!goal.is_completed ? (
                     <div className="flex gap-2 mt-3 pt-3 border-t border-zinc-100 dark:border-zinc-700">
                       <button
-                        onClick={() => setProgressModal({ goalId: goal.id, amount: '', currentAmount: goal.current_amount })}
+                        onClick={() => setProgressModal({ goalId: goal.id, amount: '', currentAmount: goal.current_amount, targetAmount: goal.target_amount })}
                         className="flex-1 py-1.5 px-3 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-900/20 dark:hover:bg-emerald-900/30 text-emerald-700 dark:text-emerald-400 rounded-lg text-xs font-medium transition-colors"
                       >
                         + Aggiungi
                       </button>
                       <button
-                        onClick={() => handleComplete(goal.id, goal.target_amount)}
+                        onClick={() => handleComplete(goal.id, Math.max(goal.current_amount, goal.target_amount))}
                         className="flex-1 py-1.5 px-3 bg-blue-50 hover:bg-blue-100 dark:bg-blue-900/20 dark:hover:bg-blue-900/30 text-blue-700 dark:text-blue-400 rounded-lg text-xs font-medium transition-colors"
                       >
                         Completa

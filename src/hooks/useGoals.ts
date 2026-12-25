@@ -3,7 +3,8 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import type { Goal } from '@/types'
-import type { InsertTables } from '@/types/database'
+import type { InsertTables, UpdateTables } from '@/types/database'
+import { isGoalReached } from '@/lib/goals'
 
 export function useGoals() {
   return useQuery({
@@ -45,12 +46,16 @@ export function useAddGoalProgress() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async ({ id, amount, currentAmount }: { id: string; amount: number; currentAmount: number }) => {
+    mutationFn: async ({ id, amount, currentAmount, targetAmount }: { id: string; amount: number; currentAmount: number; targetAmount: number }) => {
       if (isNaN(amount) || amount === 0) throw new Error('Importo non valido')
-      const newAmount = Math.max(0, currentAmount + amount)
+      const newAmount = Math.max(0, Math.round((currentAmount + amount) * 100) / 100)
+      const reached = isGoalReached({ current_amount: newAmount, target_amount: targetAmount })
       const { data, error } = await supabase
         .from('goals')
-        .update({ current_amount: newAmount })
+        .update({
+          current_amount: newAmount,
+          ...(reached ? { is_completed: true, completed_at: new Date().toISOString() } : {}),
+        })
         .eq('id', id)
         .select()
         .single()
@@ -66,13 +71,13 @@ export function useCompleteGoal() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async ({ id, targetAmount }: { id: string; targetAmount: number }) => {
+    mutationFn: async ({ id, currentAmount }: { id: string; currentAmount: number }) => {
       const { data, error } = await supabase
         .from('goals')
         .update({
           is_completed: true,
           completed_at: new Date().toISOString(),
-          current_amount: targetAmount,
+          current_amount: currentAmount,
         })
         .eq('id', id)
         .select()
@@ -89,7 +94,7 @@ export function useUpdateGoal() {
   const queryClient = useQueryClient()
 
   return useMutation({
-    mutationFn: async ({ id, data }: { id: string; data: Partial<{ name: string; target_amount: number; deadline: string }> }) => {
+    mutationFn: async ({ id, data }: { id: string; data: UpdateTables<'goals'> }) => {
       const { data: goal, error } = await supabase
         .from('goals')
         .update(data)

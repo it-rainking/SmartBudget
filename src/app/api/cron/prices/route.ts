@@ -1,7 +1,7 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { secretsMatch } from '@/lib/security'
-import { fxPairsNeeded, fxTickers } from '@/lib/prices/fx'
+import { fxPairsNeeded, fxTickers, parseQuoteCurrency } from '@/lib/prices/fx'
 import { createGoogleSheetsProvider } from '@/lib/prices/googleSheets'
 import { resolveAssetQuote } from '@/lib/prices/resolveQuote'
 import type { PriceProvider } from '@/lib/prices/types'
@@ -83,17 +83,6 @@ export async function POST(req: Request) {
     sheetError = e instanceof Error ? e.message : String(e)
   }
 
-  let fxUpdated = { updated: 0, total: 0 }
-  let fxError: string | null = null
-  try {
-    fxUpdated = await refreshFxRates(supabase, allAssets, sheetsProvider)
-  } catch (e) {
-    // I cambi non devono far saltare i prezzi: si riportano nella risposta e il
-    // giro prosegue, così un portafoglio in euro resta aggiornato comunque.
-    fxError = e instanceof Error ? e.message : String(e)
-  }
-
-
   const snapshots: Database['public']['Tables']['price_snapshots']['Insert'][] = []
   for (const asset of assets) {
     const quote = await resolveAssetQuote(asset.ticker_gf, asset.ticker_yahoo, sheetsProvider, yahooProvider)
@@ -102,9 +91,25 @@ export async function POST(req: Request) {
       asset_id: asset.id,
       price: quote.price,
       change_pct: quote.changePct,
-      currency: quote.currency,
+      // Fonte senza valuta: si assume quella della posizione
+      currency: quote.currency ?? asset.currency,
       source: quote.source,
     })
+  }
+
+  // Dopo le quotazioni: servono anche i cambi delle valute in cui sono espresse
+  let fxUpdated = { updated: 0, total: 0 }
+  let fxError: string | null = null
+  try {
+    fxUpdated = await refreshFxRates(
+      supabase,
+      [...(allAssets ?? []).map((a) => a.currency), ...snapshots.map((q) => parseQuoteCurrency(q.currency).currency)],
+      sheetsProvider
+    )
+  } catch (e) {
+    // I cambi non devono far saltare i prezzi: si riportano nella risposta e il
+    // giro prosegue, così un portafoglio in euro resta aggiornato comunque.
+    fxError = e instanceof Error ? e.message : String(e)
   }
 
   if (snapshots.length > 0) {
@@ -124,7 +129,7 @@ export async function POST(req: Request) {
   })
 }
 
-// Aggiorna i cambi per ogni coppia (valuta presente in portafoglio → valuta di
+// Aggiorna i cambi per ogni coppia (valuta delle posizioni o delle quotazioni → valuta di
 // riferimento di un utente), sulle stesse due sorgenti dei prezzi. `fx_rates`
 // tiene una riga per coppia aggiornata in place: serve l'ultimo cambio noto,
 // non la serie storica. Se una coppia non si risolve si lascia il valore
@@ -132,14 +137,14 @@ export async function POST(req: Request) {
 // sommare dollari a euro.
 async function refreshFxRates(
   supabase: SupabaseClient<Database>,
-  assets: { currency: string }[],
+  currencies: string[],
   sheetsProvider: PriceProvider | null
 ): Promise<{ updated: number; total: number }> {
   const { data: settingsRows, error: settingsError } = await supabase.from('settings').select('currency')
   if (settingsError) throw new Error(`Lettura delle valute di conto fallita: ${settingsError.message}`)
 
   const pairs = fxPairsNeeded(
-    assets.map((a) => a.currency),
+    currencies,
     (settingsRows ?? []).map((s) => s.currency)
   )
   if (!pairs.length) return { updated: 0, total: 0 }
