@@ -13,7 +13,7 @@ Pubbliche: `/login`, `/signup`, `/recupera-password`, `/aggiorna-password`, `/au
 Protette (middleware → `/login`): `/onboarding`, `/dashboard/mensile`, `/dashboard/annuale`, `/transazioni`, `/spese-ricorrenti`, `/obiettivi`, `/investimenti`, `/fondo-pensione`, `/istruzioni`, `/settings`.
 Codice mantenuto ma **non linkate in sidebar**: `/budget`, `/fatture`, `/debiti`.
 
-API (`src/app/api/`): `account/delete`, `notifications/{send,process,test}`, `ai/{categorize,insights,simplify-categories,category-drift}`, `investments/{import,summary,tickers}`, `cron/prices`, `health` (espone `commit_short`).
+API (`src/app/api/`): `account/delete`, `notifications/{send,process,test}`, `ai/{categorize,insights,simplify-categories,category-drift}`, `investments/{import,summary,tickers}`, `cron/prices`, `widget/summary`, `health` (espone `commit_short`).
 Il middleware (`src/middleware.ts`) rinnova la sessione con `getClaims()`, non gira su `/api/*` (ogni route verifica l'utente) né sugli statici.
 
 ## Database (Supabase)
@@ -35,8 +35,10 @@ src/components/ DashboardLayout, Providers, Toast, NotificationBell, MonthSwitch
 src/hooks/      un hook React Query per dominio (useTransactions, useRecurringExpenses, useInvestments, ...)
 src/lib/        supabase(.ts|-server.ts), utils, kakebo, duplicates, installments, pension/, investments/, prices/,
                 import/ (estratti Fineco/Revolut: parser, regole, doppioni), ai/ (facts.ts: fatti calcolati per /api/ai/insights; claude.ts: client Anthropic con tool use)
+                monthlyPlan (ingressi del portamonete, condivisi da dashboard e widget), widget/, spiccioli
+scriptable/     widget iOS per Scriptable (docs/widget-ios.md)
 src/types/      database.ts (Supabase), index.ts (dominio), investments.ts
-tests/          vitest: investments, installments, duplicates, kakebo, pension, import, ai, categories
+tests/          vitest: investments, installments, duplicates, kakebo, pension, import, ai, categories, widget
 ```
 
 ## Convenzioni
@@ -60,6 +62,8 @@ tests/          vitest: investments, installments, duplicates, kakebo, pension, 
 - **Rate PayPal**: ogni rata è una normale riga in `transactions` (stesso `installment_plan_id`); "addebitata" = `date <= oggi`, calcolato lato client. Il numero di rate viene da `installment_count`.
 - **Spese ricorrenti**: modello in `recurring_expenses`; le occorrenze sono righe `transactions` con `recurring_expense_id`. Generazione idempotente (`useEnsureCurrentMonthRecurring`, backfill fino a 24 mesi). Eliminare un modello non tocca lo storico.
 - **Portamonete Kakebo**: logica pura in `src/lib/kakebo.ts` (budget variabile = entrate − fisse − risparmi − debiti).
+- **Widget iOS** (`/api/widget/summary`, un solo utente): `WIDGET_TOKEN` + service role, quindi ogni query filtra per `user_id`. Euro al giorno solo se l'ultima spesa variabile ha al massimo 3 giorni, altrimenti residuo del mese.
+- **Spiccioli Revolut**: "To Robo portfolio" sotto `ROBO_DEPOSIT_MIN` (50 €, `src/lib/spiccioli.ts`) → risparmio "Spiccioli", da lì in su → Investimenti. Il widget legge la categoria.
 - **Investimenti**: controvalore = `quantità × prezzo / price_divisor`; prezzo con precedenza `market` > `manual` > `cost`; posizioni in valuta senza cambio **escluse** dai totali, mai sommare valute diverse. `holdings` sostituite integralmente a ogni import CSV.
 - **Invoice status**: `overdue` calcolato lato client (`applyDynamicStatus`).
 - **Import CSV/OFX**: categorie risolte per nome case-insensitive; senza match → "Non categorizzato" (spese) o badge ⚠️ in anteprima.
@@ -78,7 +82,7 @@ tests/          vitest: investments, installments, duplicates, kakebo, pension, 
 
 ## Build e deploy
 
-- `.env.local`: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (gitignored). Server (non in `.env.example`): `ANTHROPIC_API_KEY` (route `/api/ai/*`), `CRON_SECRET`, `GSHEET_ID` (opzionale), chiavi Resend/Telegram per le notifiche.
+- `.env.local`: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY` (gitignored). Server (non in `.env.example`): `ANTHROPIC_API_KEY` (route `/api/ai/*`), `CRON_SECRET`, `GSHEET_ID` (opzionale), `WIDGET_TOKEN` e `WIDGET_USER_ID` (widget iOS), chiavi Resend/Telegram per le notifiche.
 - Scripts: `npm run dev | build | start | lint | test` (vitest, copre solo logica pura in `src/lib/`; il resto va verificato a mano).
 - Warning `baseline-browser-mapping` e `middleware → proxy`: non bloccanti.
 - **Versione**: `package.json` → `version` (semver) e `lastPr` (numero della PR che la porta), mostrati da `VersionBadge` ("v0.2.0 · PR #82 · rev. …"). Ogni PR aggiorna `lastPr` al proprio numero e, se cambia funzionalità, la versione.

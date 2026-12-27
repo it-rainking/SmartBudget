@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { SPICCIOLI_CATEGORY_NAME } from '@/lib/spiccioli'
 import { addDays } from '@/lib/utils'
 import {
   IMPORT_BATCH_SIZE,
@@ -31,6 +32,7 @@ type CategoryDef = { name: string; icon: string; color: string }
 const CATEGORY_DEFAULTS: Record<CategoryKey, CategoryDef> = {
   investimenti: { name: 'Investimenti', icon: '📈', color: '#10b981' },
   satispay: { name: 'Satispay', icon: '📱', color: '#ef4444' },
+  spiccioli: { name: SPICCIOLI_CATEGORY_NAME, icon: '🪙', color: '#0ea5e9' },
 }
 export const UNCATEGORIZED_DEF: CategoryDef = { name: UNCATEGORIZED_NAME, icon: '❔', color: '#a1a1aa' }
 
@@ -114,7 +116,7 @@ export function useImportStatement() {
       const toInsert = selected.filter(i => !(i.match && i.decision === 'replace'))
       const toReplace = selected.filter(i => i.match && i.decision === 'replace')
 
-      // Categorie concordate (Investimenti, Satispay), create al primo uso.
+      // Categorie concordate (Investimenti, Satispay, Spiccioli), create al primo uso.
       const categoryIds = new Map<string, string | null>()
       for (const item of toInsert) {
         if (!item.categoryKey) continue

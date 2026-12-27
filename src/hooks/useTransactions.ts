@@ -5,6 +5,7 @@ import { supabase } from '@/lib/supabase'
 import { getLocalDateString, getMonthDateRange, installmentDates, splitInstallments, PAYPAL_INSTALLMENT_COUNT } from '@/lib/utils'
 import type { Transaction, TransactionFormData } from '@/types'
 import type { PlanExpense } from '@/lib/kakebo'
+import { incomeHistoryStart, projectMonthlyIncome, resolveMonthIncome } from '@/lib/monthlyPlan'
 
 interface TransactionFilters {
   month?: number
@@ -279,31 +280,6 @@ export function useDeleteInstallmentPlan() {
   })
 }
 
-// Media robusta di una serie di valori, esclusi gli outlier (metodo IQR/Tukey).
-// Con meno di 3 valori non ci sono abbastanza dati per distinguere un outlier
-// da una variazione normale, quindi si usa la media semplice.
-function trimmedAverage(values: number[]): number {
-  if (values.length === 0) return 0
-  if (values.length < 3) {
-    return values.reduce((a, b) => a + b, 0) / values.length
-  }
-  const sorted = [...values].sort((a, b) => a - b)
-  const quartile = (arr: number[], q: number) => {
-    const pos = (arr.length - 1) * q
-    const base = Math.floor(pos)
-    const rest = pos - base
-    return arr[base + 1] !== undefined ? arr[base] + rest * (arr[base + 1] - arr[base]) : arr[base]
-  }
-  const q1 = quartile(sorted, 0.25)
-  const q3 = quartile(sorted, 0.75)
-  const iqr = q3 - q1
-  const lower = q1 - 1.5 * iqr
-  const upper = q3 + 1.5 * iqr
-  const filtered = values.filter((v) => v >= lower && v <= upper)
-  const finalValues = filtered.length > 0 ? filtered : values
-  return finalValues.reduce((a, b) => a + b, 0) / finalValues.length
-}
-
 // Monthly KPIs
 /**
  * Somma con segno (entrate +, il resto −) di tutte le transazioni con data
@@ -341,10 +317,7 @@ export function useMonthlyKPIs(month?: number, year?: number) {
 
   // Range dei 12 mesi precedenti (esclude il mese target), usato per stimare
   // un'entrata "attesa" finché lo stipendio del mese non è ancora registrato.
-  const histStartDate = new Date(y, m - 13, 1)
-  const histStartM = histStartDate.getMonth() + 1
-  const histStartY = histStartDate.getFullYear()
-  const { startDate: histStart } = getMonthDateRange(histStartM, histStartY)
+  const histStart = incomeHistoryStart(m, y)
 
   const daysInMonth = new Date(y, m, 0).getDate()
   // Giorni trascorsi del mese (oggi incluso): base di media giornaliera e di
@@ -494,16 +467,11 @@ export function useMonthlyKPIs(month?: number, year?: number) {
       // non ha entrate ordinarie registrate (es. lo stipendio arriva a fine
       // mese), la si usa come entrata "attesa" per il saldo netto, evitando un
       // falso allarme di saldo negativo a metà mese.
-      const monthlyIncomeMap: Record<string, number> = {}
-      hist.data?.forEach((t) => {
-        const key = t.date.slice(0, 7)
-        monthlyIncomeMap[key] = (monthlyIncomeMap[key] || 0) + Number(t.amount)
-      })
-      kpis.projectedIncome = trimmedAverage(Object.values(monthlyIncomeMap))
-      kpis.isIncomeEstimated = kpis.ordinaryIncome === 0 && kpis.projectedIncome > 0
+      kpis.projectedIncome = projectMonthlyIncome(hist.data ?? [])
+      const { income: effectiveIncome, estimated } = resolveMonthIncome(kpis.ordinaryIncome, kpis.exceptionalIncome, kpis.projectedIncome)
+      kpis.isIncomeEstimated = estimated
 
       const effectiveOrdinaryIncome = kpis.isIncomeEstimated ? kpis.projectedIncome : kpis.ordinaryIncome
-      const effectiveIncome = effectiveOrdinaryIncome + kpis.exceptionalIncome
       kpis.balance = effectiveIncome - kpis.totalExpenses - kpis.totalSavings - kpis.totalDebts
       // Saldo "a condizioni normali": ignora sia le entrate sia le spese una tantum
       kpis.ordinaryBalance = effectiveOrdinaryIncome - kpis.ordinaryExpenses - kpis.ordinarySavings - kpis.ordinaryDebts

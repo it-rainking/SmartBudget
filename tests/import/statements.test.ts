@@ -124,10 +124,19 @@ describe('Revolut', () => {
     expect(parsed.warnings).toHaveLength(1)
     expect(parsed.movements.map(m => m.amount)).toEqual([-5, -9, -19.5, -150.1, -22, 1000, -3.5])
     const c = classifyMovements(parsed.movements)
-    expect(c[0]).toMatchObject({ type: 'saving', categoryKey: 'investimenti', amount: 5 })
+    expect(c[0]).toMatchObject({ type: 'saving', categoryKey: 'spiccioli', amount: 5 })
     expect(c[2]).toMatchObject({ status: 'import', date: '2026-01-03', amount: 19.5 })
     expect(c[5]).toMatchObject({ status: 'skip', reason: 'Ricarica da un tuo conto' })
     expect(c[6]).toMatchObject({ status: 'review', reason: expect.stringContaining('saldo') })
+  })
+
+  it('Robo portfolio: sotto 50 € spiccioli, da 50 € investimento, rientri scartati', () => {
+    const row = (amount: number) => `Pagamento,Attuale,2026-03-02 07:01:44,2026-03-02 07:01:44,To Robo portfolio,${amount},0.00,EUR,COMPLETATO,`
+    const csv = ['Tipo,Prodotto,Data di inizio,Data di completamento,Descrizione,Importo,Costo,Valuta,State,Saldo', row(-49.99), row(-50), row(-5), row(5)].join('\n')
+    const c = classifyMovements(parseRevolutCsv(csv).movements)
+    expect(c.map(x => x.categoryKey)).toEqual(['spiccioli', 'investimenti', 'spiccioli', undefined])
+    expect(c.slice(0, 3).every(x => x.type === 'saving' && x.status === 'import')).toBe(true)
+    expect(c[3].status).toBe('skip')
   })
 
   it('CSV originale: punto decimale, commissioni, stati e cambi', () => {

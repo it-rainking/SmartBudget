@@ -6,6 +6,7 @@
 // Le regole lavorano su testo compattato (maiuscolo, senza spazi) perché
 // Fineco spezza le descrizioni lunghe con spazi a caso ("DEUTSC HE BANK").
 
+import { ROBO_DEPOSIT_MIN } from '@/lib/spiccioli'
 import type { RawMovement, StatementCandidate } from './types'
 
 /** Hash stringa deterministico (cyrb53), 53 bit in esadecimale. */
@@ -113,9 +114,10 @@ export function classifyMovements(movements: RawMovement[], opts: ClassifyOption
     // ── Patrimonio, non spesa ──
     if (all.includes('COMPRAVENDITATITOLI')) return skip('Compravendita titoli: gestita in Investimenti')
     if (desc.includes('ROBOPORTFOLIO')) {
-      return m.amount < 0
-        ? { ...c, type: 'saving' as const, categoryKey: 'investimenti' as const, reason: 'Versamento nel portafoglio robo: risparmio' }
-        : skip('Rientro dal portafoglio robo: non è un\'entrata')
+      if (m.amount > 0) return skip('Rientro dal portafoglio robo: non è un\'entrata')
+      return c.amount < ROBO_DEPOSIT_MIN
+        ? { ...c, type: 'saving' as const, categoryKey: 'spiccioli' as const, reason: 'Arrotondamento nel portafoglio robo: risparmio' }
+        : { ...c, type: 'saving' as const, categoryKey: 'investimenti' as const, reason: 'Versamento nel portafoglio robo: risparmio' }
     }
     if (desc.includes('CRYPTO') && m.amount < 0 && (all.includes('BONIFICO') || desc.includes('GIROCONTO'))) {
       return { ...c, type: 'saving' as const, categoryKey: 'investimenti' as const, reason: 'Versamento su crypto: risparmio' }
