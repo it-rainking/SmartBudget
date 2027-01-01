@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { invalidateTransactionQueries } from '@/lib/invalidateTransactions'
 import type { HistoryRow } from '@/lib/categoryConsistency'
 
 const HISTORY_MONTHS = 12
@@ -90,10 +91,6 @@ export function useReassignCategory() {
       }
       return ids.length
     },
-    onSuccess: () => {
-      for (const key of ['transactions', 'monthly_kpis', 'annual_data', 'actual_amounts', 'budget_items']) {
-        queryClient.invalidateQueries({ queryKey: [key] })
-      }
-    },
+    onSuccess: () => invalidateTransactionQueries(queryClient),
   })
 }

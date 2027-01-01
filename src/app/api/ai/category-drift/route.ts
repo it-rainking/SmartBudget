@@ -2,6 +2,7 @@ import { createServerClient } from '@supabase/ssr'
 import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { checkRateLimit } from '@/lib/rateLimit'
+import { fetchAllRows } from '@/lib/supabaseFetchAll'
 import { callClaudeTool, MODEL_SMALL, type ClaudeTool } from '@/lib/ai/claude'
 import { findCategoryDrift, type HistoryRow } from '@/lib/categoryConsistency'
 
@@ -41,26 +42,32 @@ export async function POST() {
 
   const since = new Date()
   since.setMonth(since.getMonth() - LOOKBACK_MONTHS)
-  const [expRes, incRes, txRes] = await Promise.all([
+  const [expRes, incRes, transactions] = await Promise.all([
     supabase.from('expense_categories').select('id, name').eq('user_id', user.id),
     supabase.from('income_categories').select('id, name').eq('user_id', user.id),
-    supabase
-      .from('transactions')
-      .select('id, type, category_id, description, date, amount')
-      .eq('user_id', user.id)
-      .in('type', ['expense', 'income'])
-      .not('description', 'is', null)
-      .gte('date', since.toISOString().slice(0, 10))
-      .order('date', { ascending: false })
-      .limit(TX_LIMIT),
+    // A pagine: una sola richiesta si fermerebbe a 1000 righe senza avvisare
+    fetchAllRows(
+      (from, to) =>
+        supabase
+          .from('transactions')
+          .select('id, type, category_id, description, date, amount')
+          .eq('user_id', user.id)
+          .in('type', ['expense', 'income'])
+          .not('description', 'is', null)
+          .gte('date', since.toISOString().slice(0, 10))
+          .order('date', { ascending: false })
+          .order('id')
+          .range(from, to),
+      TX_LIMIT
+    ).catch(() => null),
   ])
-  if (txRes.error) return NextResponse.json({ error: 'Lettura movimenti non riuscita' }, { status: 500 })
+  if (!transactions) return NextResponse.json({ error: 'Lettura movimenti non riuscita' }, { status: 500 })
 
   const cats = [...(expRes.data ?? []), ...(incRes.data ?? [])]
   const nameById = new Map(cats.map((c) => [c.id, c.name]))
   const uncategorizedIds = new Set(cats.filter((c) => c.name.trim().toLowerCase() === UNCATEGORIZED).map((c) => c.id))
 
-  const rows: HistoryRow[] = (txRes.data ?? []).map((t) => ({
+  const rows: HistoryRow[] = transactions.map((t) => ({
     id: t.id,
     type: t.type as HistoryRow['type'],
     category_id: t.category_id,
