@@ -22,7 +22,7 @@ export function parseSheetQuotes(rows: string[][]): Map<string, PriceQuote> {
     quotes.set(ticker, {
       price: priceNum,
       changePct: changePct && !isNaN(Number(changePct)) ? Number(changePct) : null,
-      currency: currency || 'EUR',
+      currency: currency && !/^#/.test(currency) ? currency : null,
     })
   }
   return quotes

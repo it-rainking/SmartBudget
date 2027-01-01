@@ -14,7 +14,7 @@ import { useAuth } from '@/hooks/useAuth'
 import { useToast } from '@/components/Toast'
 import { supabase } from '@/lib/supabase'
 import { useTheme } from '@/components/ThemeProvider'
-import { Modal } from '@/components/ui/Modal'
+import { LoadError, Modal, Skeleton } from '@/components/ui'
 
 const CURRENCIES = [
   { code: 'EUR', label: 'Euro (€)' },
@@ -34,7 +34,7 @@ const LOCALES = [
 ]
 
 export default function SettingsPage() {
-  const { data: settings, isLoading } = useSettings()
+  const { data: settings, isLoading, refetch } = useSettings()
   const updateSettings = useUpdateSettings()
   const { user, signOut } = useAuth()
   const { showToast } = useToast()
@@ -73,6 +73,15 @@ export default function SettingsPage() {
       setIsDirty(false)
     }
   }, [settings])
+
+  // I link diretti (/settings#gruppi-spesa) puntano a sezioni che compaiono
+  // solo a impostazioni caricate, dopo lo scorrimento automatico del browser
+  const isLoaded = settings !== undefined
+  useEffect(() => {
+    if (isLoaded && window.location.hash) {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView()
+    }
+  }, [isLoaded])
 
   // Salva l'elenco dei metodi di pagamento: rimuove i vuoti e i duplicati
   // (case-insensitive, mantenendo la prima occorrenza).
@@ -293,6 +302,29 @@ export default function SettingsPage() {
     }
   }
 
+
+  // Impostazioni non ancora lette o illeggibili: niente form, che partirebbe dai valori predefiniti
+  // (saldo iniziale 0) e salvando sovrascriverebbe quelli veri
+  if (settings === undefined) {
+    return (
+      <DashboardLayout>
+        <div className="max-w-2xl mx-auto space-y-6">
+          <h1 className="text-2xl font-bold text-zinc-900 dark:text-white">Impostazioni</h1>
+          {isLoading ? (
+            <div role="status" aria-label="Caricamento impostazioni" className="space-y-6">
+              {[1, 2, 3].map((i) => <Skeleton key={i} className="h-40 w-full" />)}
+            </div>
+          ) : (
+            <LoadError
+              title="Non riesco a caricare le impostazioni"
+              description="I valori salvati non sono stati modificati. Controlla la connessione e riprova."
+              onRetry={() => refetch()}
+            />
+          )}
+        </div>
+      </DashboardLayout>
+    )
+  }
 
   return (
     <DashboardLayout>

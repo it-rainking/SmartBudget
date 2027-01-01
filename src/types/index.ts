@@ -263,18 +263,6 @@ export interface Goal {
   updated_at: string
 }
 
-// Dashboard KPIs
-export interface MonthlyKPIs {
-  totalIncome: number
-  totalExpenses: number
-  totalSavings: number
-  totalDebts: number
-  balance: number
-  incomePercent: number
-  expensePercent: number
-  savingsPercent: number
-}
-
 // Form types
 export interface TransactionFormData {
   type: TransactionType

@@ -107,7 +107,7 @@ Tutte le tabelle usano RLS con policy `user_id = auth.uid()`.
 ```sql
 get_balance_flow_before(p_date date)
 ```
-Flusso netto (entrate +, il resto −) di tutte le transazioni prima di `p_date`, base del saldo disponibile in `useMonthlyKPIs`. `SECURITY INVOKER`, quindi sotto RLS. Senza migrazione (`supabase/migrate_performance.sql`) il client ripiega sulla somma delle righe, limitata a 1000 dall'API. La stessa migrazione riscrive le policy RLS con `(SELECT auth.uid())`, valutato una volta per query invece che per riga.
+Flusso netto (entrate +, il resto −) di tutte le transazioni prima di `p_date`, base del saldo disponibile in `useMonthlyKPIs`. `SECURITY INVOKER`, quindi sotto RLS. Senza migrazione (`supabase/migrate_performance.sql`) il client ripiega sulla somma di tutte le righe, lette a pagine da 1000 (`fetchAllRows`). La stessa migrazione riscrive le policy RLS con `(SELECT auth.uid())`, valutato una volta per query invece che per riga.
 
 ```sql
 create_default_categories(p_user_id uuid)
@@ -117,9 +117,13 @@ Chiamata durante l'onboarding per creare le categorie default dell'utente.
 ```sql
 get_investment_summary(p_user_id uuid)
 ```
-Join holdings↔assets↔ultimo price_snapshot (LATERAL) in una sola query; usata da `GET /api/investments/summary` che calcola market_value/P&L/pesi lato TypeScript.
+Join holdings↔assets↔ultimo price_snapshot (LATERAL) in una sola query; usata da `GET /api/investments/summary` che calcola market_value/P&L/pesi con `buildInvestmentSummary` (`src/lib/investments/summary.ts`, testata).
 
 **Valute**: le posizioni in valuta diversa da `settings.currency` vengono convertite prima di entrare nei totali, usando i cambi che il cron prezzi salva in `fx_rates` (stesse due sorgenti dei prezzi: `CURRENCY:USDEUR` sul Sheet ponte, `USDEUR=X` su Yahoo). Ogni `InvestmentPosition` porta i valori nella propria valuta più `fx_rate`/`market_value_base`/`cost_base`/`pnl_abs_base`; totali, pesi e ripartizione per classe sono calcolati sui valori convertiti. Se il cambio di una valuta manca, `fx_rate` è `null`, quelle posizioni restano **fuori** dai totali (peso 0%) e la valuta finisce in `InvestmentSummary.unconverted_currencies`, che la pagina segnala — mai una somma di valute diverse. `base_currency` è la valuta dei totali, `fx_as_of` la data del cambio più vecchio usato. Migrazione DB: `supabase/migrate_investments_fx.sql`.
+
+**Valuta di quotazione**: può essere diversa da quella della posizione (stesso ISIN a Milano in euro e a Londra in pence). La valuta sta in `price_snapshots.currency`, che la funzione SQL non restituisce: la route rilegge le stesse righe. Il prezzo viene riportato nella valuta della posizione (quella del carico) prima di calcolare controvalore e P&L; `parseQuoteCurrency` riconosce i centesimi (`GBp`/`GBX`, `ZAc`, `ILA`). Senza cambio il prezzo di mercato non si usa (manuale o costo) e la valuta finisce in `unconverted_price_currencies`. Le quotazioni in percentuale del nominale non si convertono. Il cron scarica i cambi dopo le quotazioni, comprese le loro valute; se la fonte non dice la valuta si assume quella della posizione.
+
+**Variazione giornaliera** (`dailyChange`): `change_pct` è riferita alla chiusura precedente, quindi guadagno = valore − valore / (1 + %). Contano solo le quotazioni entro 24 ore dalla più recente; `covered_positions` dice quante sono. `null` = nessuna quotazione, mai 0.
 
 **Sorgenti prezzi**: il Sheet ponte è opzionale (senza `GSHEET_ID` il cron risponde con `sheet_error` e prosegue). Yahoo ha due canali in cascata: `quote` di `yahoo-finance2`, che dipende da un flusso cookie + crumb, e — quando quello non risponde — l'endpoint `chart`, che ne fa a meno (`src/lib/prices/yahooChart.ts`). Entrambi loggano con prefisso `[yahoo]` / `[yahoo:chart]`, successi di chart compresi: è così che si capisce quale canale ha servito un giro del cron.
 
@@ -261,7 +265,7 @@ Tutti gli hook usano React Query. Chiavi query:
 ['settings']
 ['transactions', { month, year, type?, category?, payment_method? }]
 ['monthly_kpis', month, year]
-['annual_data', year]
+['annual_data', year, today]
 ['monthly_budget', { month, year }]
 ['budget_items', { month, year }]
 ['actual_amounts', { month, year }]
@@ -329,22 +333,49 @@ Usare sempre `date.split('-')` invece di `new Date(date)` per estrarre mese/anno
 Una transazione marcata come eccezionale è una tantum (acquisto auto, rimborso, bonus). Regola generale: **conta nei totali reali, non conta nelle statistiche di andamento**.
 
 Esclusa da:
-- `useMonthlyKPIs`: `dailyAverage`, `deltaExpensePercent`, `prevMonthExpenses`, media storica delle entrate (`projectedIncome`), `ordinaryBalance`
-- `useAnnualData`: serie `ordinary*` usate da grafici, mesi notevoli e confronto anno su anno (`/dashboard/annuale` ha un toggle reale/ordinario, default ordinario)
+- `useMonthlyKPIs`: `dailyAverage`, `ordinaryExpensesToDate` e `prevMonthExpensesToDate` (variazione sul mese precedente), `prevMonthExpenses`, media storica delle entrate (`projectedIncome`), `ordinaryBalance`
+- `useAnnualData`: totali `ordinary` usati da grafici, mesi notevoli e confronto anno su anno (`/dashboard/annuale` ha un toggle reale/ordinario, default ordinario)
 - `useBudget.useActualAmountsByCategory`: ritorna `{ actuals, exceptional }` — `actuals` è al netto degli eccezionali
 - `useNotifications`: alert "budget superato" e "saldo negativo"
 - `/api/ai/insights`: il prompt riceve i valori ordinari e cita gli eccezionali a parte
 
-Inclusa in: `totalIncome`/`totalExpenses`/`totalSavings`/`balance`, `categoryBreakdown`, totali annuali, e nel saldo disponibile (vedi sotto: un movimento eccezionale è comunque denaro che si è mosso davvero).
+Inclusa in: `totalIncome`/`totalExpenses`/`totalSavings`/`balance`, ripartizione per categoria, totali annuali, e nel saldo disponibile (vedi sotto: un movimento eccezionale è comunque denaro che si è mosso davvero).
 
 ### Saldo netto vs saldo disponibile
 
 Due concetti distinti in `useMonthlyKPIs`, da non confondere:
 
-- **`balance`** (card "Saldo netto") — *flusso* del mese: `entrate − spese − risparmi − debiti`. Può basarsi su `projectedIncome` quando lo stipendio del mese non è ancora registrato (`isIncomeEstimated`). Risponde a "quanto ho messo da parte questo mese".
-- **`openingBalance` / `closingBalance` / `dailyBalances`** (card "Saldo disponibile" + grafico "Andamento del saldo") — *stock*: `settings.initial_balance` + somma cumulata di tutti i movimenti realmente registrati. **Mai** basato su stime: mostrerebbe denaro non ancora incassato. I risparmi sono sottratti (escono dal conto corrente).
+- **`balance`** (card "Saldo netto") — *flusso* del mese: `entrate − spese − risparmi − debiti`. Può basarsi su `projectedIncome` quando lo stipendio del mese non è ancora registrato (`isIncomeEstimated`, regole sotto). Risponde a "quanto ho messo da parte questo mese".
+- **`openingBalance` / `dailyBalances`** (card "Saldo disponibile" + grafico "Andamento del saldo") — *stock*: `settings.initial_balance` + somma cumulata di tutti i movimenti realmente registrati. **Mai** basato su stime: mostrerebbe denaro non ancora incassato. I risparmi sono sottratti (escono dal conto corrente).
 
-`dailyBalances` è la curva giorno per giorno del mese selezionato; nel mese corrente la pagina la tronca a oggi per non far sembrare una previsione la linea piatta fino a fine mese.
+**Entrate del mese e percentuali** (`src/lib/finance/monthly.ts`, testato in `tests/finance/`): `effectiveIncome` è la base unica di card Entrate, saldo netto, portamonete e percentuali.
+
+- *Entrata tipica* (`referenceIncome`): mediana delle entrate ordinarie dei mesi chiusi (fino a 12, dal primo con entrate, mesi vuoti = 0). Vale 0 se lo scarto mediano supera il 25%: con entrate irregolari non si stima.
+- *Stima*: solo mese in corso e futuri, se le ordinarie registrate sono sotto l'80% dell'entrata tipica. Mai nei mesi chiusi.
+- *Percentuali*: `null` (a schermo "—", mai "0%") se le entrate sono sotto il 10% di spese + risparmi + debiti; oltre il 200% diventano "3,4 volte" (`formatShare`).
+- *Variazioni* (`describeChange`, usata da dashboard mensile, annuale, notifiche e fatti AI): "+24%"; "×3,8" oltre il +200%; differenza in valuta se la base è sotto il 10% del valore attuale o se un saldo passa in negativo. A mese in corso si confronta lo stesso giorno, a mese finito tutto il mese precedente (`comparisonDay`); i movimenti con data futura non contano.
+- *AI*: `buildFacts` usa le stesse entrate e la stessa formula del portamonete (`incomeHistory` = 12 mesi, come la dashboard). Se le entrate mancano e non sono stimabili, niente fatto sul budget (`context.incomeMissing`). La proiezione comprende le spese già registrate con data futura.
+
+`dailyBalances` è la curva giorno per giorno del mese selezionato. `balanceSnapshot` (`src/lib/finance/balance.ts`, testata) decide cosa mostrare: nel mese corrente saldo e curva si fermano a oggi, e i movimenti già inseriti con data futura (rate, ricorrenti) compaiono solo in "Previsto a fine mese", nascosto se l'importo è lo stesso. Mesi passati: saldo a fine mese. Mesi futuri: "Saldo previsto a fine mese".
+
+### Spese per categoria
+
+`categoryTotals` (`src/lib/finance/categories.ts`, testata): la somma delle voci è sempre `totalExpenses`. "Non categorizzato" riunisce `category_id` nullo, categoria omonima creata dagli import e categoria non trovata, come il filtro di `/transazioni`. Le categorie disattivate restano in elenco con l'etichetta "disattivata". `useAllExpenseCategories` legge anche le disattivate (per mostrare lo storico), `useExpenseCategories` solo le attive (per i form): stessa chiave di cache, una sola richiesta.
+
+### Dashboard annuale
+
+`aggregateYear` (`src/lib/finance/annual.ts`, testata) calcola tutto; `useAnnualData` legge solo le righe. Ogni aggregato esiste in versione `real` e `ordinary` (senza eccezionali).
+
+- **Saldo** = entrate − spese − risparmi − debiti, come nella mensile. La voce "Debiti" compare solo se nell'anno ce ne sono.
+- **Totali e tabella** comprendono i movimenti con data futura, indicati a parte (`upcoming`).
+- **Confronto con l'anno prima**: se l'anno è in corso, entrambi si fermano allo stesso giorno (`toDate`, `comparisonCutoff`; l'ultimo giorno del mese vale come mese intero). Anni conclusi: anno intero. Se l'anno prima non parte da gennaio, la pagina avvisa che il confronto è parziale.
+- **Mese migliore/peggiore**: solo mesi conclusi con movimenti. **Picchi**: anche il mese in corso. Senza candidati si mostra "—" con il motivo.
+
+### Dati non caricati
+
+Uno zero deve voler dire zero. Se una lettura di `useMonthlyKPIs` fallisce (compreso `settings.initial_balance`) fallisce tutta la query, e le dashboard mostrano `LoadError` con "Riprova". Stessa cosa offline, dove React Query resta in pausa senza `isError`: il controllo è "non sta caricando e non ha dati". Categorie, rate e ricorrenti sono secondarie: se mancano, la pagina resta con un avviso.
+
+`/settings` e `/onboarding` non mostrano form finché le impostazioni non sono lette: partirebbero dai valori predefiniti e salvando azzererebbero il saldo iniziale. `settings === undefined` = non lette, `null` = riga assente.
 
 ### Portamonete del mese (metodo Kakebo)
 
@@ -458,6 +489,8 @@ Nel form transazioni (`transazioni/page.tsx`), per ogni spesa compare sempre il 
 
 ## Spese ricorrenti (pannello `/spese-ricorrenti`)
 
+Il riquadro della dashboard (`useRecurringExpensesInMonth`) elenca sia le occorrenze dei modelli sia le spese segnate "ricorrente" a mano, come il portamonete (`expenseGroup`); le rate restano nel loro riquadro.
+
 Sistema separato dal semplice toggle "ricorrente" del form transazioni: qui una spesa ricorrente è un **modello** (`recurring_expenses`) da cui le occorrenze mensili vengono generate automaticamente, non solo marcate.
 
 - Un modello ha `name`, `category_id`/`subcategory_id` (categorie spesa), `amount`, `day_of_month` (1-31), `payment_method`, `notes`, `start_date` (prima ricorrenza generabile) e `is_active`.
@@ -468,6 +501,15 @@ Sistema separato dal semplice toggle "ricorrente" del form transazioni: qui una 
 - **Ordine di salvataggio dal form transazioni**: la transazione viene inserita per prima; il modello ricorrente (opzione "crea nuovo modello" o checkbox) viene creato dopo e collegato con un update di `recurring_expense_id`. Se la creazione del modello fallisce, la spesa resta salvata e il toast riporta il messaggio d'errore reale — il salvataggio della transazione non dipende mai dall'operazione accessoria sul pannello.
 - Eliminare un modello non tocca le occorrenze già generate: `transactions.recurring_expense_id` passa a `NULL` (`ON DELETE SET NULL`), la transazione resta nello storico ma smette di ricevere nuove occorrenze.
 - Migrazione DB: `supabase/migrate_recurring_expenses.sql` (anche in `schema.sql`/`rls_policies.sql` per i nuovi progetti).
+
+## Obiettivi (`/obiettivi`)
+
+Regole in `src/lib/goals.ts` (testate in `tests/goals/`), usate da pagina, notifiche in-app e cron.
+
+- **Percentuale** per difetto: 100% solo a target raggiunto, "<1%" se appena iniziato.
+- **Progresso complessivo**: ogni obiettivo conta al massimo per il proprio target.
+- **Scadenza**: il giorno indicato è ancora utile. `monthsLeft` conta i versamenti mensili rimasti, il primo subito.
+- **Completamento**: automatico quando il versato raggiunge il target, anche modificando gli importi; se il target sale oltre il versato l'obiettivo si riapre.
 
 ## Confronto fondo pensione (`/fondo-pensione`)
 

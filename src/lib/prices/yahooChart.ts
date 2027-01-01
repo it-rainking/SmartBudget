@@ -30,7 +30,7 @@ export function parseChartResponse(json: unknown): PriceQuote | null {
   return {
     price,
     changePct,
-    currency: typeof meta.currency === 'string' && meta.currency ? meta.currency : 'EUR',
+    currency: typeof meta.currency === 'string' && meta.currency ? meta.currency : null,
   }
 }
 

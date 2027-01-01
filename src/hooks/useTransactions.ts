@@ -4,6 +4,8 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { getLocalDateString, getMonthDateRange, installmentDates, splitInstallments, PAYPAL_INSTALLMENT_COUNT } from '@/lib/utils'
 import type { Transaction, TransactionFormData } from '@/types'
+import { fetchAllRows } from '@/lib/supabaseFetchAll'
+import { comparisonDay, historyCutoff, referenceIncome, resolveMonthIncome } from '@/lib/finance/monthly'
 import type { PlanExpense } from '@/lib/kakebo'
 
 interface TransactionFilters {
@@ -26,13 +28,14 @@ export function useTransactions(filters?: TransactionFilters) {
 
   return useQuery({
     queryKey: ['transactions', { month, year, ...filters }],
-    queryFn: async () => {
+    queryFn: () => fetchAllRows<Transaction>((from, to) => {
       let query = supabase
         .from('transactions')
         .select('*')
         .gte('date', startDate)
         .lte('date', endDate)
         .order('date', { ascending: false })
+        .order('id')
 
       if (filters?.type) {
         query = query.eq('type', filters.type)
@@ -50,11 +53,8 @@ export function useTransactions(filters?: TransactionFilters) {
         query = query.eq('is_exceptional', filters.exceptional === 'only')
       }
 
-      const { data, error } = await query
-
-      if (error) throw error
-      return data as Transaction[]
-    },
+      return query.range(from, to) as unknown as PromiseLike<{ data: Transaction[] | null; error: unknown }>
+    }),
   })
 }
 
@@ -83,6 +83,7 @@ export function useCreateTransaction() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
 }
@@ -128,6 +129,7 @@ export function useCreateInstallmentPlan() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
 }
@@ -208,6 +210,7 @@ export function useConvertToInstallmentPlan() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
 }
@@ -232,6 +235,7 @@ export function useUpdateTransaction() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
 }
@@ -253,6 +257,7 @@ export function useDeleteTransaction() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
 }
@@ -275,56 +280,31 @@ export function useDeleteInstallmentPlan() {
       queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['annual_data'] })
       queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
+      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
     },
   })
-}
-
-// Media robusta di una serie di valori, esclusi gli outlier (metodo IQR/Tukey).
-// Con meno di 3 valori non ci sono abbastanza dati per distinguere un outlier
-// da una variazione normale, quindi si usa la media semplice.
-function trimmedAverage(values: number[]): number {
-  if (values.length === 0) return 0
-  if (values.length < 3) {
-    return values.reduce((a, b) => a + b, 0) / values.length
-  }
-  const sorted = [...values].sort((a, b) => a - b)
-  const quartile = (arr: number[], q: number) => {
-    const pos = (arr.length - 1) * q
-    const base = Math.floor(pos)
-    const rest = pos - base
-    return arr[base + 1] !== undefined ? arr[base] + rest * (arr[base + 1] - arr[base]) : arr[base]
-  }
-  const q1 = quartile(sorted, 0.25)
-  const q3 = quartile(sorted, 0.75)
-  const iqr = q3 - q1
-  const lower = q1 - 1.5 * iqr
-  const upper = q3 + 1.5 * iqr
-  const filtered = values.filter((v) => v >= lower && v <= upper)
-  const finalValues = filtered.length > 0 ? filtered : values
-  return finalValues.reduce((a, b) => a + b, 0) / finalValues.length
 }
 
 // Monthly KPIs
 /**
  * Somma con segno (entrate +, il resto −) di tutte le transazioni con data
  * precedente a `date`. Usa la funzione SQL `get_balance_flow_before`; se la
- * migrazione non è ancora stata eseguita ripiega sulla lettura delle righe,
- * sommate qui (più lenta e limitata alle prime 1000 righe dall'API).
+ * migrazione non è ancora stata eseguita ripiega sulla lettura di tutte le
+ * righe, sommate qui (più lenta).
  */
-async function fetchBalanceFlowBefore(date: string): Promise<{ flow: number; error: Error | null }> {
+async function fetchBalanceFlowBefore(date: string): Promise<number> {
   const rpc = await supabase.rpc('get_balance_flow_before', { p_date: date })
-  if (!rpc.error) return { flow: Number(rpc.data ?? 0), error: null }
+  if (!rpc.error) return Number(rpc.data ?? 0)
 
-  const { data, error } = await supabase
-    .from('transactions')
-    .select('type, amount')
-    .lt('date', date)
-  if (error) return { flow: 0, error }
-  const flow = (data ?? []).reduce(
-    (sum, t) => sum + (t.type === 'income' ? Number(t.amount) : -Number(t.amount)),
-    0,
+  const rows = await fetchAllRows((from, to) =>
+    supabase
+      .from('transactions')
+      .select('type, amount')
+      .lt('date', date)
+      .order('id')
+      .range(from, to)
   )
-  return { flow, error: null }
+  return rows.reduce((sum, t) => sum + (t.type === 'income' ? Number(t.amount) : -Number(t.amount)), 0)
 }
 
 export function useMonthlyKPIs(month?: number, year?: number) {
@@ -353,31 +333,46 @@ export function useMonthlyKPIs(month?: number, year?: number) {
   const today = getLocalDateString()
   const isCurrentMonth = startDate.slice(0, 7) === today.slice(0, 7)
   const elapsedDays = isCurrentMonth ? Number(today.slice(8, 10)) : daysInMonth
+  const prevDayLimit = comparisonDay(elapsedDays, daysInMonth)
 
   return useQuery({
     queryKey: ['monthly_kpis', { month: m, year: y }],
     queryFn: async () => {
-      const [curr, prev, hist, prior, settingsRes] = await Promise.all([
-        supabase
-          .from('transactions')
-          // '*' e non un elenco di colonne: se il DB non ha ancora una migrazione
-          // (es. recurring_expense_id), un nome esplicito farebbe fallire
-          // l'intera query e la dashboard mostrerebbe tutto a zero.
-          .select('*')
-          .gte('date', startDate)
-          .lte('date', endDate),
-        supabase
-          .from('transactions')
-          .select('type, amount, is_exceptional, date')
-          .gte('date', prevStart)
-          .lte('date', prevEnd),
-        supabase
-          .from('transactions')
-          .select('date, amount')
-          .eq('type', 'income')
-          .eq('is_exceptional', false)
-          .gte('date', histStart)
-          .lte('date', prevEnd),
+      // Se una sola lettura fallisce, fallisce tutto: con dati parziali i
+      // totali sembrerebbero veri. La pagina mostra un errore con "Riprova".
+      const [curr, prev, hist, flowBefore, settingsRes] = await Promise.all([
+        fetchAllRows((from, to) =>
+          supabase
+            .from('transactions')
+            // '*' e non un elenco di colonne: se il DB non ha ancora una
+            // migrazione (es. recurring_expense_id), un nome esplicito farebbe
+            // fallire l'intera query.
+            .select('*')
+            .gte('date', startDate)
+            .lte('date', endDate)
+            .order('id')
+            .range(from, to)
+        ),
+        fetchAllRows((from, to) =>
+          supabase
+            .from('transactions')
+            .select('type, amount, is_exceptional, date')
+            .gte('date', prevStart)
+            .lte('date', prevEnd)
+            .order('id')
+            .range(from, to)
+        ),
+        fetchAllRows((from, to) =>
+          supabase
+            .from('transactions')
+            .select('date, amount')
+            .eq('type', 'income')
+            .eq('is_exceptional', false)
+            .gte('date', histStart)
+            .lte('date', prevEnd)
+            .order('id')
+            .range(from, to)
+        ),
         // Flusso netto di tutto lo storico precedente al mese, base del
         // saldo disponibile: sommato nel DB (migrate_performance.sql).
         fetchBalanceFlowBefore(startDate),
@@ -386,14 +381,7 @@ export function useMonthlyKPIs(month?: number, year?: number) {
           .select('initial_balance')
           .maybeSingle(),
       ])
-
-      if (curr.error) throw curr.error
-      if (hist.error) throw hist.error
-      // Un errore qui falserebbe il saldo disponibile invece di lasciarlo vuoto
-      if (prior.error) throw prior.error
-
-      const categoryBreakdown: Record<string, number> = {}
-      const exceptionalByCategory: Record<string, number> = {}
+      if (settingsRes.error) throw settingsRes.error
 
       const kpis = {
         // Totali reali: includono anche i movimenti eccezionali
@@ -411,34 +399,35 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         ordinaryBalance: 0,
         exceptionalIncome: 0,
         exceptionalExpenses: 0,
-        incomePercent: 0,
-        expensePercent: 0,
-        savingsPercent: 0,
+        // Quote sulle entrate effettive; null = non calcolabile (mai 0%)
+        expenseShare: null as number | null,
+        savingsShare: null as number | null,
+        debtShare: null as number | null,
         // Spese ordinarie del mese precedente (base del confronto)
         prevMonthExpenses: 0,
         prevMonthExceptionalExpenses: 0,
-        // Spese ordinarie del mese precedente fino allo stesso giorno del mese:
-        // è il termine di confronto di deltaExpensePercent
+        // Spese ordinarie già avvenute (a mese in corso: date fino a oggi) e
+        // loro termine di confronto nel mese precedente. I movimenti con data
+        // futura non entrano nel ritmo di spesa.
+        ordinaryExpensesToDate: 0,
         prevMonthExpensesToDate: 0,
-        deltaExpensePercent: null as number | null,
         dailyAverage: 0,
-        topCategoryId: null as string | null,
-        categoryBreakdown,
-        exceptionalByCategory,
+        // Entrata mensile tipica (0 = storico assente o irregolare)
         projectedIncome: 0,
+        // Entrate usate per saldo netto, portamonete e percentuali
+        effectiveIncome: 0,
         isIncomeEstimated: false,
         // Saldo disponibile: denaro effettivamente in cassa a inizio e fine
         // mese, più la curva giorno per giorno. Concetto distinto da `balance`
         // (che è il flusso del mese e può basarsi su un'entrata stimata).
         openingBalance: 0,
-        closingBalance: 0,
         dailyBalances: [] as number[],
-        // Spese del mese con i campi che servono al portamonete Kakebo
-        // (computeSpendingPlan in src/lib/kakebo.ts)
+        // Spese del mese: base del portamonete Kakebo (src/lib/kakebo.ts) e
+        // della ripartizione per categoria (src/lib/finance/categories.ts)
         expenseRows: [] as PlanExpense[],
       }
 
-      curr.data?.forEach((t) => {
+      curr.forEach((t) => {
         const amt = Number(t.amount)
         const exceptional = !!t.is_exceptional
         switch (t.type) {
@@ -460,12 +449,9 @@ export function useMonthlyKPIs(month?: number, year?: number) {
               installment_plan_id: t.installment_plan_id ?? null,
             })
             if (exceptional) kpis.exceptionalExpenses += amt
-            else kpis.ordinaryExpenses += amt
-            if (t.category_id) {
-              categoryBreakdown[t.category_id] = (categoryBreakdown[t.category_id] || 0) + amt
-              if (exceptional) {
-                exceptionalByCategory[t.category_id] = (exceptionalByCategory[t.category_id] || 0) + amt
-              }
+            else {
+              kpis.ordinaryExpenses += amt
+              if (Number(t.date.slice(8, 10)) <= elapsedDays) kpis.ordinaryExpensesToDate += amt
             }
             break
           case 'saving':
@@ -479,57 +465,40 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         }
       })
 
-      prev.data?.forEach((t) => {
+      prev.forEach((t) => {
         if (t.type !== 'expense') return
         const amt = Number(t.amount)
         if (t.is_exceptional) kpis.prevMonthExceptionalExpenses += amt
         else {
           kpis.prevMonthExpenses += amt
-          if (Number(t.date.slice(8, 10)) <= elapsedDays) kpis.prevMonthExpensesToDate += amt
+          if (Number(t.date.slice(8, 10)) <= prevDayLimit) kpis.prevMonthExpensesToDate += amt
         }
       })
 
-      // Entrata mensile storica (media robusta degli ultimi 12 mesi, esclusi
-      // outlier e movimenti marcati come eccezionali). Finché il mese corrente
-      // non ha entrate ordinarie registrate (es. lo stipendio arriva a fine
-      // mese), la si usa come entrata "attesa" per il saldo netto, evitando un
-      // falso allarme di saldo negativo a metà mese.
-      const monthlyIncomeMap: Record<string, number> = {}
-      hist.data?.forEach((t) => {
-        const key = t.date.slice(0, 7)
-        monthlyIncomeMap[key] = (monthlyIncomeMap[key] || 0) + Number(t.amount)
-      })
-      kpis.projectedIncome = trimmedAverage(Object.values(monthlyIncomeMap))
-      kpis.isIncomeEstimated = kpis.ordinaryIncome === 0 && kpis.projectedIncome > 0
-
-      const effectiveOrdinaryIncome = kpis.isIncomeEstimated ? kpis.projectedIncome : kpis.ordinaryIncome
-      const effectiveIncome = effectiveOrdinaryIncome + kpis.exceptionalIncome
-      kpis.balance = effectiveIncome - kpis.totalExpenses - kpis.totalSavings - kpis.totalDebts
+      // Entrate del mese: registrate, oppure l'entrata tipica dei mesi chiusi
+      // finché lo stipendio non è arrivato. Regole in src/lib/finance/monthly.ts.
+      const monthKey = startDate.slice(0, 7)
+      kpis.projectedIncome = referenceIncome(hist, historyCutoff(monthKey, today))
+      const resolved = resolveMonthIncome(
+        {
+          ordinaryIncome: kpis.ordinaryIncome,
+          exceptionalIncome: kpis.exceptionalIncome,
+          expenses: kpis.totalExpenses,
+          savings: kpis.totalSavings,
+          debts: kpis.totalDebts,
+        },
+        { reference: kpis.projectedIncome, month: monthKey, today },
+      )
+      kpis.isIncomeEstimated = resolved.isEstimated
+      kpis.effectiveIncome = resolved.income
+      kpis.balance = resolved.balance
+      kpis.expenseShare = resolved.expenseShare
+      kpis.savingsShare = resolved.savingsShare
+      kpis.debtShare = resolved.debtShare
       // Saldo "a condizioni normali": ignora sia le entrate sia le spese una tantum
-      kpis.ordinaryBalance = effectiveOrdinaryIncome - kpis.ordinaryExpenses - kpis.ordinarySavings - kpis.ordinaryDebts
+      kpis.ordinaryBalance = resolved.ordinaryIncome - kpis.ordinaryExpenses - kpis.ordinarySavings - kpis.ordinaryDebts
       // La media giornaliera descrive il ritmo di spesa abituale: niente una tantum
-      kpis.dailyAverage = kpis.ordinaryExpenses / elapsedDays
-
-      if (kpis.totalIncome > 0) {
-        kpis.expensePercent = Math.round((kpis.totalExpenses / kpis.totalIncome) * 100)
-        kpis.savingsPercent = Math.round((kpis.totalSavings / kpis.totalIncome) * 100)
-        kpis.incomePercent = 100
-      }
-
-      // Delta mese su mese calcolato solo sulle spese ordinarie: una spesa
-      // straordinaria non deve far sembrare il mese fuori controllo.
-      // Nel mese in corso il confronto è allo stesso giorno del mese precedente.
-      if (kpis.prevMonthExpensesToDate > 0) {
-        const raw = ((kpis.ordinaryExpenses - kpis.prevMonthExpensesToDate) / kpis.prevMonthExpensesToDate) * 100
-        kpis.deltaExpensePercent = isNaN(raw) || !isFinite(raw) ? null : Math.round(raw)
-      } else {
-        kpis.deltaExpensePercent = null
-      }
-
-      let maxCat = 0
-      Object.entries(categoryBreakdown).forEach(([id, amt]) => {
-        if (amt > maxCat) { maxCat = amt; kpis.topCategoryId = id }
-      })
+      kpis.dailyAverage = kpis.ordinaryExpensesToDate / elapsedDays
 
       // --- Saldo disponibile ---
       // Contano solo i movimenti realmente registrati, eccezionali inclusi:
@@ -537,12 +506,12 @@ export function useMonthlyKPIs(month?: number, year?: number) {
       // mostrerebbe denaro non ancora incassato.
       const signedFlow = (type: string, amount: number) => (type === 'income' ? amount : -amount)
 
-      const openingBalance = Number(settingsRes.data?.initial_balance ?? 0) + prior.flow
+      const openingBalance = Number(settingsRes.data?.initial_balance ?? 0) + flowBefore
 
       // Il giorno si estrae dalla stringa 'YYYY-MM-DD': new Date() sposterebbe
       // la data di un giorno nei fusi a offset positivo.
       const dailyNet: number[] = new Array(daysInMonth).fill(0)
-      curr.data?.forEach((t) => {
+      curr.forEach((t) => {
         const day = Number(t.date.slice(8, 10))
         if (day >= 1 && day <= daysInMonth) {
           dailyNet[day - 1] += signedFlow(t.type, Number(t.amount))
@@ -555,7 +524,6 @@ export function useMonthlyKPIs(month?: number, year?: number) {
         return running
       })
       kpis.openingBalance = openingBalance
-      kpis.closingBalance = running
 
       return kpis
     },
