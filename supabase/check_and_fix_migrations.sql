@@ -579,6 +579,55 @@ BEGIN
         'DROP POLICY "System can insert notifications" ON public.notifications');
 
     -- ----------------------------------------
+    -- migrate_hardening.sql
+    -- ----------------------------------------
+    PERFORM pg_temp.sb_column('hardening', 'transactions', 'recurring_period',
+        'ALTER TABLE public.transactions ADD COLUMN recurring_period DATE');
+    PERFORM pg_temp.sb_step('hardening', 'indice UNIQUE idx_transactions_recurring_period',
+        $q$SELECT EXISTS (SELECT 1 FROM pg_index
+           WHERE indexrelid = to_regclass('public.idx_transactions_recurring_period')
+             AND indisunique AND indpred IS NULL)$q$,
+        $f$DROP INDEX IF EXISTS public.idx_transactions_recurring_period;
+           CREATE UNIQUE INDEX idx_transactions_recurring_period
+           ON public.transactions(recurring_expense_id, recurring_period)$f$);
+    PERFORM pg_temp.sb_step('hardening', 'RPC replace_holdings',
+        $q$SELECT to_regprocedure('public.replace_holdings(jsonb, text)') IS NOT NULL$q$,
+        $f$CREATE OR REPLACE FUNCTION public.replace_holdings(p_rows JSONB, p_source TEXT)
+           RETURNS INTEGER
+           LANGUAGE plpgsql
+           SECURITY INVOKER
+           SET search_path = ''
+           AS $fn$
+           DECLARE
+               v_user UUID := (SELECT auth.uid());
+               v_count INTEGER;
+           BEGIN
+               IF v_user IS NULL THEN
+                   RAISE EXCEPTION 'not authorized';
+               END IF;
+
+               DELETE FROM public.holdings WHERE user_id = v_user;
+
+               INSERT INTO public.holdings (user_id, asset_id, quantity, avg_cost, source, imported_at)
+               SELECT v_user, a.id, r.quantity, r.avg_cost, p_source, NOW()
+               FROM jsonb_to_recordset(p_rows) AS r(asset_id UUID, quantity NUMERIC, avg_cost NUMERIC)
+               JOIN public.assets a ON a.id = r.asset_id AND a.user_id = v_user;
+               GET DIAGNOSTICS v_count = ROW_COUNT;
+
+               -- Un asset mancante o di un altro utente non deve sparire in silenzio
+               IF v_count = 0 OR v_count <> jsonb_array_length(p_rows) THEN
+                   RAISE EXCEPTION 'posizioni non valide: % su %', v_count, jsonb_array_length(p_rows);
+               END IF;
+               RETURN v_count;
+           END;
+           $fn$$f$);
+    PERFORM pg_temp.sb_step('hardening', 'EXECUTE di replace_holdings solo a authenticated',
+        $q$SELECT has_function_privilege('authenticated', 'public.replace_holdings(jsonb, text)', 'EXECUTE')
+           AND NOT has_function_privilege('anon', 'public.replace_holdings(jsonb, text)', 'EXECUTE')$q$,
+        $f$REVOKE EXECUTE ON FUNCTION public.replace_holdings(JSONB, TEXT) FROM PUBLIC, anon;
+           GRANT EXECUTE ON FUNCTION public.replace_holdings(JSONB, TEXT) TO authenticated$f$);
+
+    -- ----------------------------------------
     -- migrate_performance.sql (per ultimo: copre tutte le policy sopra)
     -- ----------------------------------------
     PERFORM pg_temp.sb_step('performance', 'RPC get_balance_flow_before',

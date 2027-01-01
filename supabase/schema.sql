@@ -170,6 +170,9 @@ CREATE TABLE public.transactions (
     -- dal form). NULL per una transazione ricorrente "libera", non collegata
     -- a nessun modello nel pannello Spese ricorrenti.
     recurring_expense_id UUID,
+    -- Mese (primo giorno) per cui l'occorrenza è stata generata in automatico:
+    -- NULL per i movimenti collegati a mano, vedi migrate_hardening.sql
+    recurring_period DATE,
     -- Spese dilazionate (es. PayPal "Paga in 3 rate"): le rate di uno stesso
     -- acquisto condividono installment_plan_id e si numerano 1..installment_count
     installment_plan_id UUID,
@@ -400,6 +403,7 @@ CREATE INDEX idx_transactions_installment_plan ON public.transactions(installmen
 CREATE INDEX idx_transactions_user_exceptional ON public.transactions(user_id, is_exceptional);
 CREATE INDEX idx_transactions_recurring_expense ON public.transactions(recurring_expense_id) WHERE recurring_expense_id IS NOT NULL;
 CREATE UNIQUE INDEX idx_transactions_user_external_id ON public.transactions(user_id, external_id);
+CREATE UNIQUE INDEX idx_transactions_recurring_period ON public.transactions(recurring_expense_id, recurring_period);
 
 -- Coppie di transazioni confermate come "non doppioni" (controllo doppioni in /transazioni)
 CREATE TABLE public.dismissed_duplicates (
@@ -605,6 +609,40 @@ AS $$
 $$;
 
 GRANT EXECUTE ON FUNCTION public.get_balance_flow_before(DATE) TO authenticated;
+
+-- Sostituzione delle posizioni in un'unica transazione (vedi migrate_hardening.sql)
+CREATE OR REPLACE FUNCTION public.replace_holdings(p_rows JSONB, p_source TEXT)
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = ''
+AS $$
+DECLARE
+    v_user UUID := (SELECT auth.uid());
+    v_count INTEGER;
+BEGIN
+    IF v_user IS NULL THEN
+        RAISE EXCEPTION 'not authorized';
+    END IF;
+
+    DELETE FROM public.holdings WHERE user_id = v_user;
+
+    INSERT INTO public.holdings (user_id, asset_id, quantity, avg_cost, source, imported_at)
+    SELECT v_user, a.id, r.quantity, r.avg_cost, p_source, NOW()
+    FROM jsonb_to_recordset(p_rows) AS r(asset_id UUID, quantity NUMERIC, avg_cost NUMERIC)
+    JOIN public.assets a ON a.id = r.asset_id AND a.user_id = v_user;
+    GET DIAGNOSTICS v_count = ROW_COUNT;
+
+    -- Un asset mancante o di un altro utente non deve sparire in silenzio
+    IF v_count = 0 OR v_count <> jsonb_array_length(p_rows) THEN
+        RAISE EXCEPTION 'posizioni non valide: % su %', v_count, jsonb_array_length(p_rows);
+    END IF;
+    RETURN v_count;
+END;
+$$;
+
+REVOKE EXECUTE ON FUNCTION public.replace_holdings(JSONB, TEXT) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.replace_holdings(JSONB, TEXT) TO authenticated;
 
 -- Righe di esempio per isin_ticker_lookup (pattern da estendere con i propri ISIN).
 INSERT INTO public.isin_ticker_lookup (isin, ticker_gf, ticker_yahoo, name, asset_class) VALUES
