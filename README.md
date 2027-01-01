@@ -26,7 +26,7 @@ Piattaforma completa per la gestione delle finanze personali, costruita con Next
 
 | Layer | Tecnologia | Versione |
 |-------|-----------|---------|
-| Framework | Next.js App Router + Turbopack | 16.0.3 |
+| Framework | Next.js App Router + Turbopack | 16.5.3 |
 | UI | React + TailwindCSS | 19.2.0 / 4.x |
 | Backend | Supabase (PostgreSQL + Auth + RLS) | 2.84.0 |
 | SSR Auth | @supabase/ssr | 0.7.0 |
