@@ -27,7 +27,7 @@ async function quoteViaLibrary(ticker: string): Promise<PriceQuote | null> {
     return {
       price: quote.regularMarketPrice,
       changePct: quote.regularMarketChangePercent ?? null,
-      currency: quote.currency ?? 'EUR',
+      currency: quote.currency ?? null,
     }
   } catch (e) {
     // Il motivo va nei log: quando il flusso cookie/crumb non si completa

@@ -4,16 +4,15 @@ import { Doughnut } from '@/components/charts/LazyCharts'
 import { PieChart, Tag, Zap } from 'lucide-react'
 import { Section } from '@/components/ui'
 import { formatCurrency } from '@/lib/utils'
-import type { ExpenseCategory } from '@/types'
-
-export type CategoryTotal = ExpenseCategory & { total: number }
+import { topCategoryOf, UNCATEGORIZED_ID, type CategoryTotal } from '@/lib/finance/categories'
 
 interface CategoryBreakdownSectionProps {
   categories: CategoryTotal[]
   totalExpenses: number
-  exceptionalByCategory: Record<string, number>
+  /** Nomi delle categorie non caricati: l'avviso è in cima alla pagina */
+  loadFailed: boolean
   currency: string
-  onSelect: (category: ExpenseCategory) => void
+  onSelect: (category: CategoryTotal) => void
   className?: string
 }
 
@@ -22,14 +21,21 @@ interface CategoryBreakdownSectionProps {
 export function CategoryBreakdownSection({
   categories,
   totalExpenses,
-  exceptionalByCategory,
+  loadFailed,
   currency,
   onSelect,
   className,
 }: CategoryBreakdownSectionProps) {
   const fmt = (n: number) => formatCurrency(n, currency)
   const pctOf = (n: number) => (totalExpenses ? Math.round((n / totalExpenses) * 100) : 0)
-  const top = categories[0]
+  const top = topCategoryOf(categories)
+  const uncategorized = categories.find((c) => c.id === UNCATEGORIZED_ID)
+  const count = categories.length - (uncategorized ? 1 : 0)
+  const emptyText = loadFailed ? 'Categorie non caricate' : 'Nessuna spesa registrata'
+  const summary = [
+    top && `${count} ${count === 1 ? 'categoria' : 'categorie'} · prima ${top.name} (${pctOf(top.total)}%)`,
+    uncategorized && `${fmt(uncategorized.total)} da categorizzare`,
+  ].filter(Boolean).join(' · ')
 
   return (
     <Section
@@ -37,10 +43,10 @@ export function CategoryBreakdownSection({
       title="Spese per categoria"
       Icon={PieChart}
       className={className}
-      summary={top ? `${categories.length} categorie · prima ${top.name} (${pctOf(top.total)}%)` : 'Nessuna spesa registrata'}
+      summary={summary || emptyText}
     >
       {categories.length === 0 ? (
-        <p className="px-5 py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">Nessuna spesa registrata</p>
+        <p className="px-5 py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">{emptyText}</p>
       ) : (
         <div className="sm:flex sm:items-start">
           <div className="hidden sm:block w-44 h-44 shrink-0 m-5 mr-0" data-no-swipe>
@@ -73,7 +79,7 @@ export function CategoryBreakdownSection({
           <div className="flex-1 min-w-0 divide-y divide-zinc-50 dark:divide-zinc-700/50 sm:py-2">
             {categories.map((cat) => {
               const pct = pctOf(cat.total)
-              const exceptional = exceptionalByCategory[cat.id] ?? 0
+              const { exceptional } = cat
               return (
                 <button
                   key={cat.id}
@@ -93,6 +99,7 @@ export function CategoryBreakdownSection({
                     <span className="flex items-center justify-between gap-3 mb-1">
                       <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300 truncate">
                         {cat.name}
+                        {cat.inactive && <span className="ml-2 text-xs font-normal text-zinc-500 dark:text-zinc-400">disattivata</span>}
                         {exceptional > 0 && (
                           <span
                             title={`Include ${fmt(exceptional)} di movimenti eccezionali, esclusi dai trend`}

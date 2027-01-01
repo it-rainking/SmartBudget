@@ -56,7 +56,12 @@ export interface InvestmentPosition {
   quantity: number
   avg_cost: number
   imported_at: string
+  /** Ultimo prezzo di mercato, nella valuta della posizione. null se manca, o se
+   *  manca il cambio dalla valuta di quotazione. */
   last_price: number | null
+  /** Prezzo come quotato dal mercato e sua valuta (sterline, non pence). */
+  quoted_price: number | null
+  quoted_currency: string
   /**
    * Da dove viene il prezzo usato per il controvalore, in ordine di precedenza:
    * `market` (snapshot del cron), `manual` (inserito dall'utente per le
@@ -102,6 +107,16 @@ export interface AssetClassBreakdown {
   weight_pct: number
 }
 
+export interface DailyChange {
+  /** Nella valuta di riferimento */
+  abs: number
+  /** Sul valore del portafoglio alla chiusura precedente */
+  pct: number
+  /** Posizioni con una quotazione dell'ultimo aggiornamento */
+  covered_positions: number
+  as_of: string
+}
+
 export interface InvestmentSummary {
   positions: InvestmentPosition[]
   by_asset_class: AssetClassBreakdown[]
@@ -109,6 +124,8 @@ export interface InvestmentSummary {
   total_cost: number
   total_pnl_abs: number
   total_pnl_pct: number
+  /** null se nessuna posizione ha una quotazione con variazione */
+  daily_change: DailyChange | null
   positions_as_of: string | null
   prices_as_of: string | null
   /** Valute presenti nel portafoglio. */
@@ -120,6 +137,8 @@ export interface InvestmentSummary {
    * totali invece di essere sommate a valuta diversa. La UI lo segnala.
    */
   unconverted_currencies: string[]
+  /** Valute di quotazione senza cambio: quei prezzi di mercato non sono usati. */
+  unconverted_price_currencies: string[]
   /** Quando sono stati aggiornati i cambi usati (il più vecchio della serie). */
   fx_as_of: string | null
 }

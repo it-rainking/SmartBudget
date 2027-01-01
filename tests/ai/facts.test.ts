@@ -25,7 +25,7 @@ const categories = [
 ]
 
 function input(txs: AiTx[], over: Partial<FactsInput> = {}): FactsInput {
-  return { month: 11, year: 2026, today: '2026-11-15', currency: 'EUR', txs, categories, recurring: [], ...over }
+  return { month: 11, year: 2026, today: '2026-11-15', currency: 'EUR', txs, categories, recurring: [], incomeHistory: [], ...over }
 }
 
 // Ago-ott: 100 € di ristoranti entro il giorno 15 di ogni mese
@@ -91,6 +91,48 @@ describe('buildFacts', () => {
     const budget = buildFacts(input(txs)).facts.find((f) => f.kind === 'budget')!
     expect(budget.positive).toBe(false)
     expect(budget.text).toContain('sforato')
+  })
+
+  it('proiezione: comprende le fisse già registrate con data futura', () => {
+    const hist = ['2026-08', '2026-09', '2026-10'].map((m) => tx(`${m}-20`, 1000))
+    const { facts } = buildFacts(input([
+      ...hist, tx('2026-11-10', 150), tx('2026-11-27', 800, { category_id: 'cat-home', is_recurring: true }),
+    ]))
+    // 150 spesi + 150 variabili attesi + 800 di affitto
+    expect(facts.find((f) => f.kind === 'pace')!.text).toContain(fmt(1100))
+  })
+
+  it('mese chiuso più corto: confronta con tutto il mese precedente', () => {
+    const jan = [tx('2026-01-10', 100), tx('2026-01-30', 200)]
+    const { facts } = buildFacts(input([...jan, tx('2026-02-10', 300)], { month: 2 }))
+    expect(facts.find((f) => f.kind === 'category_up')).toBeUndefined()
+  })
+
+  it('base minuscola: niente percentuali a cinque cifre', () => {
+    const { facts } = buildFacts(input([tx('2026-10-10', 5), tx('2026-11-08', 1927.58)]))
+    expect(facts.length).toBeGreaterThan(0)
+    for (const f of facts) expect(f.text).not.toMatch(/\d{4,}%/)
+  })
+
+  const salaries = ['2026-08', '2026-09', '2026-10'].map((m) => ({ date: `${m}-27`, amount: 2000 }))
+  const income = (amount: number, over: Partial<AiTx> = {}) => tx('2026-11-01', amount, { type: 'income', category_id: null, ...over })
+
+  it('budget: pochi centesimi non sostituiscono lo stipendio stimato', () => {
+    const { facts, context } = buildFacts(input([income(0.62), tx('2026-11-09', 500)], { incomeHistory: salaries }))
+    expect(context.incomeEstimated).toBe(true)
+    expect(facts.find((f) => f.kind === 'budget')!.text).toContain(`residuo ${fmt(1500)}`)
+  })
+
+  it('budget: uguale al portamonete, eccezionali comprese', () => {
+    const txs = [income(2000), income(1500, { is_exceptional: true }), tx('2026-11-09', 2500, { is_exceptional: true })]
+    const budget = buildFacts(input(txs, { incomeHistory: salaries })).facts.find((f) => f.kind === 'budget')!
+    expect(budget.text).toContain(`residuo ${fmt(1000)}`)
+  })
+
+  it('budget: nessun fatto se le entrate mancano e non sono stimabili', () => {
+    const { facts, context } = buildFacts(input([income(0.62), tx('2026-11-09', 1900)]))
+    expect(context.incomeMissing).toBe(true)
+    expect(facts.find((f) => f.kind === 'budget')).toBeUndefined()
   })
 
   it('senza storico non confronta nulla', () => {

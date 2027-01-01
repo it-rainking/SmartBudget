@@ -34,6 +34,19 @@ export function normalizeCurrency(raw: string | null | undefined): string {
   return CURRENCY_RE.test(code) ? code : 'EUR'
 }
 
+// Borse che quotano in centesimi della valuta: Londra in pence, Johannesburg in
+// cent, Tel Aviv in agorot. Yahoo scrive "GBp" (minuscola finale), Google "GBX".
+const MINOR_UNITS: Record<string, string> = { GBp: 'GBP', GBX: 'GBP', ZAc: 'ZAR', ZAC: 'ZAR', ILA: 'ILS' }
+
+/**
+ * Valuta di una quotazione e per quanto dividerne il prezzo: "GBp" → sterline,
+ * diviso 100. normalizeCurrency da sola leggerebbe i pence come sterline.
+ */
+export function parseQuoteCurrency(raw: string): { currency: string; divisor: number } {
+  const major = MINOR_UNITS[raw.trim()]
+  return major ? { currency: major, divisor: 100 } : { currency: normalizeCurrency(raw), divisor: 1 }
+}
+
 function key(base: string, quote: string): string {
   return `${base}>${quote}`
 }

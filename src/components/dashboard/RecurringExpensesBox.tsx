@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import Link from 'next/link'
 import { Plus, Repeat } from 'lucide-react'
-import { Modal, Section } from '@/components/ui'
+import { LoadError, Modal, Section } from '@/components/ui'
 import { useToast } from '@/components/Toast'
 import { useExpenseCategories } from '@/hooks/useCategories'
 import {
@@ -14,9 +14,8 @@ import {
 } from '@/hooks/useRecurringExpenses'
 import { formatCurrency, formatDate, getLocalDateString } from '@/lib/utils'
 
-// Box "Spese ricorrenti": occorrenze già generate nel mese selezionato (una
-// riga per ogni modello di /spese-ricorrenti che ha già una transazione
-// collegata) più il totale del mese. L'aggiunta di un nuovo modello è
+// Box "Spese ricorrenti": spese del mese generate dai modelli di
+// /spese-ricorrenti o segnate "ricorrente" a mano, più il totale del mese. L'aggiunta di un nuovo modello è
 // possibile anche da qui, oltre che dal tab Transazioni (toggle "Transazione
 // ricorrente") e dal pannello dedicato.
 export function RecurringExpensesBox({
@@ -32,7 +31,7 @@ export function RecurringExpensesBox({
 }) {
   const { showToast } = useToast()
   const fmt = (n: number) => formatCurrency(n, currency)
-  const { data: occurrences, isLoading } = useRecurringExpensesInMonth(month, year)
+  const { data: occurrences, isLoading, refetch } = useRecurringExpensesInMonth(month, year)
   const { data: expenseCategories } = useExpenseCategories()
   const createRecurring = useCreateRecurringExpense()
   const ensureCurrentMonth = useEnsureCurrentMonthRecurring()
@@ -106,7 +105,7 @@ export function RecurringExpensesBox({
         Icon={Repeat}
         defaultOpen={false}
         className={className}
-        summary={isLoading ? 'Caricamento...' : count === 0 ? 'Nessuna questo mese' : `${count} ${count === 1 ? 'spesa' : 'spese'} · ${fmt(total)}`}
+        summary={isLoading ? 'Caricamento...' : !occurrences ? 'Dati non caricati' : count === 0 ? 'Nessuna questo mese' : `${count} ${count === 1 ? 'spesa' : 'spese'} · ${fmt(total)}`}
         actions={
           <>
             <button
@@ -126,7 +125,13 @@ export function RecurringExpensesBox({
           </>
         }
       >
-        {!isLoading && (!occurrences || occurrences.length === 0) ? (
+        {!isLoading && !occurrences ? (
+          <LoadError
+            title="Non riesco a caricare le spese ricorrenti"
+            description="Controlla la connessione e riprova."
+            onRetry={() => refetch()}
+          />
+        ) : occurrences?.length === 0 ? (
           <p className="px-5 py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
             Nessuna spesa ricorrente registrata questo mese
           </p>
@@ -143,7 +148,7 @@ export function RecurringExpensesBox({
                         <span className="ml-2 text-xs text-amber-600 dark:text-amber-400">(in pausa)</span>
                       )}
                     </p>
-                    <p className="text-xs text-zinc-500 dark:text-zinc-400">{formatDate(o.date)}</p>
+                    <p className="text-xs text-zinc-500 dark:text-zinc-400">{formatDate(o.date)}{!o.recurringExpenseId && ' · segnata a mano, non si ripete da sola'}</p>
                   </div>
                 </div>
                 <span className="text-sm font-semibold text-red-600 shrink-0">{fmt(o.amount)}</span>

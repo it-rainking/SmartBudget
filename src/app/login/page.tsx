@@ -40,12 +40,15 @@ function LoginForm() {
 
       const { data: { user: authedUser } } = await supabase.auth.getUser()
       if (authedUser) {
-        const { data: settings } = await supabase
+        const { data: settings, error: settingsError } = await supabase
           .from('settings')
           .select('onboarding_completed')
           .eq('user_id', authedUser.id)
           .single()
-        if (!settings?.onboarding_completed) {
+        // Lettura fallita: non rimandare all'onboarding chi l'ha già fatto.
+        // PGRST116 = riga assente, cioè utente nuovo.
+        const unreadable = settingsError && settingsError.code !== 'PGRST116'
+        if (!unreadable && !settings?.onboarding_completed) {
           router.push('/onboarding')
           return
         }

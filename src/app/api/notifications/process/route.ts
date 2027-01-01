@@ -2,6 +2,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { secretsMatch } from '@/lib/security'
 import type { Database } from '@/types/database'
+import { goalPercent, isGoalReached } from '@/lib/goals'
 
 // Cron worker server-side: calcola notifiche automatiche, deduplica, persiste e invia
 export async function POST(req: Request) {
@@ -83,14 +84,13 @@ async function processUserNotifications(
 
   // Obiettivi al 90% o più di completamento
   for (const goal of (goalsRes.data ?? []) as Array<Record<string, unknown>>) {
-    const target = Number(goal.target_amount) || 0
-    const current = Number(goal.current_amount) || 0
-    const pct = target > 0 ? current / target : 0
-    if (pct >= 0.9) {
+    const amounts = { current_amount: Number(goal.current_amount) || 0, target_amount: Number(goal.target_amount) || 0 }
+    const pct = goalPercent(amounts)
+    if (pct >= 90) {
       notifications.push({
         type: 'goal_progress',
-        title: `Obiettivo quasi raggiunto: ${goal.name}`,
-        message: `Sei al ${Math.round(pct * 100)}% del tuo obiettivo!`,
+        title: `${isGoalReached(amounts) ? 'Obiettivo raggiunto' : 'Obiettivo quasi raggiunto'}: ${goal.name}`,
+        message: `Sei al ${pct}% del tuo obiettivo!`,
         data: { source_id: goal.id },
       })
     }

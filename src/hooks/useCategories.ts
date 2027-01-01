@@ -21,22 +21,35 @@ export function useIncomeCategories() {
   })
 }
 
+async function fetchExpenseCategories() {
+  const { data, error } = await supabase
+    .from('expense_categories')
+    .select(`
+      *,
+      subcategories:expense_subcategories(*)
+    `)
+    .order('sort_order')
+
+  if (error) throw error
+  return data as unknown as ExpenseCategory[]
+}
+
+const onlyActive = (categories: ExpenseCategory[]) => categories.filter((c) => c.is_active)
+
+/** Categorie selezionabili (attive). */
 export function useExpenseCategories() {
   return useQuery({
     queryKey: ['expense_categories'],
-    queryFn: async () => {
-      const { data, error } = await supabase
-        .from('expense_categories')
-        .select(`
-          *,
-          subcategories:expense_subcategories(*)
-        `)
-        .eq('is_active', true)
-        .order('sort_order')
+    queryFn: fetchExpenseCategories,
+    select: onlyActive,
+  })
+}
 
-      if (error) throw error
-      return data as unknown as ExpenseCategory[]
-    },
+/** Anche le disattivate: servono a leggere le spese già registrate. */
+export function useAllExpenseCategories() {
+  return useQuery({
+    queryKey: ['expense_categories'],
+    queryFn: fetchExpenseCategories,
   })
 }
 

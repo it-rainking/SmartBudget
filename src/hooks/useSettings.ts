@@ -1,6 +1,7 @@
 'use client'
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { isAuthSessionMissingError } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase'
 import type { Settings } from '@/types'
 
@@ -8,7 +9,10 @@ export function useSettings() {
   return useQuery({
     queryKey: ['settings'],
     queryFn: async () => {
-      const { data: user } = await supabase.auth.getUser()
+      const { data: user, error: authError } = await supabase.auth.getUser()
+      // Rete assente ≠ impostazioni assenti: con null i form partirebbero dai
+      // valori predefiniti e salvando sovrascriverebbero quelli veri
+      if (authError && !isAuthSessionMissingError(authError)) throw authError
       if (!user.user) return null
 
       const { data, error } = await supabase
@@ -46,6 +50,8 @@ export function useUpdateSettings() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['settings'] })
+      // Il saldo disponibile parte da initial_balance
+      queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
     },
   })
 }
@@ -76,6 +82,8 @@ export function useCompleteOnboarding() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['settings'] })
+      // Il saldo disponibile parte da initial_balance
+      queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
       queryClient.invalidateQueries({ queryKey: ['income_categories'] })
       queryClient.invalidateQueries({ queryKey: ['expense_categories'] })
       queryClient.invalidateQueries({ queryKey: ['saving_categories'] })

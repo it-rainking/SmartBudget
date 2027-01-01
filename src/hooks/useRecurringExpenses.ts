@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { fetchAllRows } from '@/lib/supabaseFetchAll'
 import { clampDayInMonth, getMonthDateRange } from '@/lib/utils'
 import { groupRecurringCandidates, CANDIDATE_MIN_MONTHS } from '@/lib/recurring/detectCandidates'
 import type { RecurringCandidateGroup } from '@/lib/recurring/detectCandidates'
@@ -199,10 +200,10 @@ export function useGenerateRecurringBackfill() {
   })
 }
 
-// Occorrenze di spese ricorrenti già generate (righe in `transactions` con
-// recurring_expense_id valorizzato) che cadono nel mese richiesto. Usata dal
-// box "Spese ricorrenti" della dashboard mensile, accanto al riepilogo rate
-// PayPal: stesso pattern, diversa fonte (modelli invece che piani di rate).
+// Spese ricorrenti del mese: quelle collegate a un modello e quelle segnate
+// "ricorrente" a mano. Sono le stesse che il portamonete conta come uscite
+// fisse (expenseGroup in src/lib/kakebo.ts), rate escluse perché hanno il loro
+// riquadro.
 export interface RecurringOccurrence {
   id: string
   recurringExpenseId: string | null
@@ -223,7 +224,8 @@ export function useRecurringExpensesInMonth(month: number, year: number) {
         .from('transactions')
         .select('id, amount, date, description, recurring_expense_id, category:expense_categories(icon), recurring_expense:recurring_expenses(name, is_active)')
         .eq('type', 'expense')
-        .not('recurring_expense_id', 'is', null)
+        .or('recurring_expense_id.not.is.null,is_recurring.is.true')
+        .is('installment_plan_id', null)
         .gte('date', startDate)
         .lte('date', endDate)
         .order('date', { ascending: true })
@@ -265,16 +267,19 @@ export function useDetectRecurringCandidates() {
       const { data: user } = await supabase.auth.getUser()
       if (!user.user) return []
 
-      const { data: transactions, error } = await supabase
-        .from('transactions')
-        .select('id, category_id, amount, date, description, payment_method, is_recurring, is_exceptional, installment_plan_id')
-        .eq('user_id', user.user.id)
-        .eq('type', 'expense')
-        .is('recurring_expense_id', null)
-        .order('date', { ascending: true })
-
-      if (error) throw error
-      if (!transactions || transactions.length === 0) return []
+      const userId = user.user.id
+      const transactions = await fetchAllRows((from, to) =>
+        supabase
+          .from('transactions')
+          .select('id, category_id, amount, date, description, payment_method, is_recurring, is_exceptional, installment_plan_id')
+          .eq('user_id', userId)
+          .eq('type', 'expense')
+          .is('recurring_expense_id', null)
+          .order('date', { ascending: true })
+          .order('id')
+          .range(from, to)
+      )
+      if (transactions.length === 0) return []
 
       return groupRecurringCandidates(transactions)
     },
