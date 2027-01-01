@@ -64,7 +64,10 @@ export function useCompleteOnboarding() {
       const { data: user } = await supabase.auth.getUser()
       if (!user.user) throw new Error('Non autenticato')
 
-      await supabase.rpc('create_default_categories', { p_user_id: user.user.id })
+      // Supabase restituisce l'errore, non lo lancia: senza controllo
+      // l'onboarding risultava completato anche senza categorie
+      const { error: categoriesError } = await supabase.rpc('create_default_categories', { p_user_id: user.user.id })
+      if (categoriesError) throw categoriesError
 
       const { data, error } = await supabase
         .from('settings')

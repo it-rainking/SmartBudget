@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react'
 import { Sun, Moon, Monitor, Download, BarChart3, LogOut, Trash2, AlertTriangle, Plus, X } from 'lucide-react'
 import { DEFAULT_PAYMENT_METHODS, getPaymentMethods } from '@/lib/utils'
 import { fetchAllRows } from '@/lib/supabaseFetchAll'
+import { collectUserData } from '@/lib/exportData'
 import { AiCategorySuggestionsPanel } from '@/components/AiCategorySuggestionsPanel'
 import { CategoryDriftPanel } from '@/components/CategoryDriftPanel'
 import { SpendingGroupsPanel } from '@/components/SpendingGroupsPanel'
@@ -202,22 +203,18 @@ export default function SettingsPage() {
     if (!user) return
     setIsExporting(true)
     try {
-      const uid = user.id
-      const transactions = await fetchAllRows((from, to) =>
-        supabase.from('transactions').select('*').eq('user_id', uid).order('date', { ascending: false }).order('id').range(from, to)
-      )
-      const { data: invoices } = await supabase.from('invoices').select('*').eq('user_id', uid)
-      const { data: goals } = await supabase.from('goals').select('*').eq('user_id', uid)
-      const { data: budgets } = await supabase.from('monthly_budgets').select('*, monthly_budget_items(*)').eq('user_id', uid)
+      const [data, profile] = await Promise.all([
+        collectUserData(supabase, user.id),
+        supabase.from('profiles').select('*').eq('id', user.id).maybeSingle(),
+      ])
+      if (profile.error) throw profile.error
 
       const exportData = {
         exported_at: new Date().toISOString(),
-        user_email: user?.email,
+        user_email: user.email,
+        profile: profile.data,
         settings,
-        transactions,
-        invoices: invoices ?? [],
-        goals: goals ?? [],
-        budgets: budgets ?? [],
+        ...data,
       }
 
       const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' })
@@ -239,7 +236,7 @@ export default function SettingsPage() {
     setIsExportingCSV(true)
     try {
       if (!user) return
-      const [transactions, { data: expCats }, { data: incCats }, { data: savCats }] = await Promise.all([
+      const [transactions, expRes, incRes, savRes] = await Promise.all([
         fetchAllRows((from, to) =>
           supabase.from('transactions').select('*').eq('user_id', user.id).order('date', { ascending: false }).order('id').range(from, to)
         ),
@@ -248,8 +245,11 @@ export default function SettingsPage() {
         supabase.from('saving_categories').select('id, name').eq('user_id', user.id),
       ])
 
+      const catError = expRes.error ?? incRes.error ?? savRes.error
+      if (catError) throw catError
+
       const catMap: Record<string, string> = {}
-      ;[...(expCats ?? []), ...(incCats ?? []), ...(savCats ?? [])].forEach(c => { catMap[c.id] = c.name })
+      ;[...(expRes.data ?? []), ...(incRes.data ?? []), ...(savRes.data ?? [])].forEach(c => { catMap[c.id] = c.name })
 
       const TYPE_IT: Record<string, string> = {
         income: 'Entrata', expense: 'Spesa', saving: 'Risparmio', debt: 'Debito',
