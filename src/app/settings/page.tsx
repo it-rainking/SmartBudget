@@ -157,7 +157,8 @@ export default function SettingsPage() {
         headers: { 'Content-Type': 'application/json' },
       })
       const data = await res.json()
-      if (!res.ok) {
+      // Con results la risposta dice quale canale non ha consegnato: vedi sotto
+      if (!res.ok && !data?.results) {
         showToast(data?.error || 'Errore nell\'invio della notifica di test', 'error')
         return
       }

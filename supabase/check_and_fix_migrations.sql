@@ -570,6 +570,15 @@ BEGIN
            ON public.transactions(user_id, external_id)$f$);
 
     -- ----------------------------------------
+    -- migrate_notifications_policy.sql
+    -- ----------------------------------------
+    PERFORM pg_temp.sb_step('notifications_policy', 'nessuna policy INSERT su notifications',
+        $q$SELECT NOT EXISTS (SELECT 1 FROM pg_policies
+           WHERE schemaname = 'public' AND tablename = 'notifications'
+             AND policyname = 'System can insert notifications')$q$,
+        'DROP POLICY "System can insert notifications" ON public.notifications');
+
+    -- ----------------------------------------
     -- migrate_performance.sql (per ultimo: copre tutte le policy sopra)
     -- ----------------------------------------
     PERFORM pg_temp.sb_step('performance', 'RPC get_balance_flow_before',
