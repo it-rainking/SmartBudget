@@ -20,7 +20,7 @@ Il middleware (`src/middleware.ts`) rinnova la sessione con `getClaims()`, non g
 
 RLS su tutte le tabelle con `user_id = auth.uid()`. Tabelle globali (non per-utente): `isin_ticker_lookup`, `fx_rates`.
 Principali: `profiles`, `settings`, `{income,expense,saving}_categories`, `expense_subcategories`, `transactions`, `recurring_expenses`, `invoices`, `goals`, `debt_items`, `monthly_budgets(+_items)`, `notifications`, `assets`, `holdings`, `price_snapshots`, `manual_prices`, `pension_comparisons`, `dismissed_duplicates`. Colonne chiave e note: `docs/ARCHITETTURA.md`.
-RPC: `get_balance_flow_before(p_date)`, `create_default_categories(p_user_id)`, `get_investment_summary(p_user_id)`.
+RPC: `replace_holdings(p_rows, p_source)` (import portafoglio, atomica), `get_balance_flow_before(p_date)`, `create_default_categories(p_user_id)`, `get_investment_summary(p_user_id)`.
 Migrazioni in `supabase/` (`migrate_*.sql`, anche riflesse in `schema.sql`/`rls_policies.sql`).
 `supabase/check_and_fix_migrations.sql`: controlla e applica solo ciò che manca di tutte le migrazioni (tranne `migrate_dedupe_categories`), report finale; idempotente. Nuova migrazione → aggiungere lì i suoi controlli.
 
@@ -41,7 +41,7 @@ tests/          vitest: finance, supabase, investments, installments, duplicates
 
 ## Convenzioni
 
-- **Data fetching**: solo React Query (`staleTime` 5 min, `retry` 1 ma non sugli errori di rete, che Supabase ha già ritentato; no refocus). Dati non caricati → `LoadError` da `@/components/ui`, mai valori a zero né form con i default. Chiavi: `['transactions', {month, year, ...}]`, `['monthly_kpis', m, y]`, `['annual_data', y]`, `['settings']`, `['recurring_expenses']`, `['investments_summary']`, ecc. Mutation → `invalidateQueries` in `onSuccess`.
+- **Data fetching**: solo React Query (`staleTime` 5 min, `retry` 1 ma non sugli errori di rete, che Supabase ha già ritentato; no refocus). Dati non caricati → `LoadError` da `@/components/ui`, mai valori a zero né form con i default. Chiavi: `['transactions', {month, year, ...}]`, `['monthly_kpis', m, y]`, `['annual_data', y]`, `['settings']`, `['recurring_expenses']`, `['investments_summary']`, ecc. Mutation → `invalidateQueries` in `onSuccess`; dopo ogni scrittura su `transactions` usare `invalidateTransactionQueries` (`src/lib/invalidateTransactions.ts`).
 - **Toast**: `useToast().showToast(msg, 'success'|'error'|'info')` (provider in `Providers.tsx`, funziona ovunque).
 - **Valuta**: `formatCurrency(n, settings?.currency || 'EUR')`.
 - **Date**: `date.split('-')` su stringhe `YYYY-MM-DD`, mai `new Date(date)` (problemi fuso). `getMonthDateRange(month, year)` in `utils.ts`.

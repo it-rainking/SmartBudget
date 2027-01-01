@@ -11,30 +11,37 @@ const STALE_AFTER_MS = 2 * 60 * 60 * 1000 // 2 ore
 
 // Estrae le quote valide da righe grezze del foglio, scartando celle vuote,
 // non numeriche o in errore (es. "#N/A" quando GOOGLEFINANCE non risolve il ticker).
-export function parseSheetQuotes(rows: string[][]): Map<string, PriceQuote> {
+// Le celle numeriche arrivano come numeri (UNFORMATTED_VALUE): il testo mostrato
+// dipende dalla lingua del foglio, e "12,34" non è un numero per JavaScript.
+export function parseSheetQuotes(rows: unknown[][]): Map<string, PriceQuote> {
   const quotes = new Map<string, PriceQuote>()
-  for (const row of rows) {
-    const [ticker, price, , changePct, currency] = row
-    if (!ticker || !price) continue
-    if (/#N\/A|#REF!|#ERROR!/i.test(price)) continue
-    const priceNum = Number(price)
-    if (isNaN(priceNum)) continue
-    quotes.set(ticker, {
+  for (const [ticker, price, , changePct, currency] of rows) {
+    if (!ticker) continue
+    const priceNum = cellNumber(price)
+    if (priceNum === null || priceNum <= 0) continue
+    quotes.set(String(ticker), {
       price: priceNum,
-      changePct: changePct && !isNaN(Number(changePct)) ? Number(changePct) : null,
-      currency: currency && !/^#/.test(currency) ? currency : null,
+      changePct: cellNumber(changePct),
+      currency: typeof currency === 'string' && currency && !currency.startsWith('#') ? currency : null,
     })
   }
   return quotes
 }
 
+function cellNumber(cell: unknown): number | null {
+  if (cell === null || cell === undefined || cell === '') return null
+  const n = Number(cell)
+  return Number.isFinite(n) ? n : null
+}
+
 // Un foglio è considerato stantio se la cella timestamp manca, non è una data
-// valida, o è più vecchia di STALE_AFTER_MS.
-export function isSheetStale(timestampRaw: string | undefined): boolean {
-  if (!timestampRaw) return true
-  const ts = new Date(timestampRaw).getTime()
-  if (isNaN(ts)) return true
-  return Date.now() - ts > STALE_AFTER_MS
+// valida, o è più vecchia di STALE_AFTER_MS. Il valore è un seriale: giorni dal
+// 30/12/1899 nell'ora locale del foglio, da confrontare con la stessa ora locale.
+export function isSheetStale(timestamp: unknown, timeZone: string, now = new Date()): boolean {
+  if (typeof timestamp !== 'number') return true
+  const sheetTime = (timestamp - 25569) * 86_400_000
+  const localNow = Date.parse(`${now.toLocaleString('sv-SE', { timeZone }).replace(' ', 'T')}Z`)
+  return localNow - sheetTime > STALE_AFTER_MS
 }
 
 function decodeServiceAccountKey(): { client_email: string; private_key: string } {
@@ -59,13 +66,15 @@ export async function createGoogleSheetsProvider(): Promise<PriceProvider> {
   })
   const sheets = google.sheets({ version: 'v4', auth })
 
-  const [dataRes, tsRes] = await Promise.all([
-    sheets.spreadsheets.values.get({ spreadsheetId, range: SHEET_RANGE }),
-    sheets.spreadsheets.values.get({ spreadsheetId, range: TIMESTAMP_CELL }),
+  const valueRenderOption = 'UNFORMATTED_VALUE'
+  const [dataRes, tsRes, infoRes] = await Promise.all([
+    sheets.spreadsheets.values.get({ spreadsheetId, range: SHEET_RANGE, valueRenderOption }),
+    sheets.spreadsheets.values.get({ spreadsheetId, range: TIMESTAMP_CELL, valueRenderOption }),
+    sheets.spreadsheets.get({ spreadsheetId, fields: 'properties.timeZone' }),
   ])
 
-  const stale = isSheetStale(tsRes.data.values?.[0]?.[0])
-  const quotes = stale ? new Map<string, PriceQuote>() : parseSheetQuotes((dataRes.data.values ?? []) as string[][])
+  const stale = isSheetStale(tsRes.data.values?.[0]?.[0], infoRes.data.properties?.timeZone ?? 'Europe/Rome')
+  const quotes = stale ? new Map<string, PriceQuote>() : parseSheetQuotes(dataRes.data.values ?? [])
 
   return {
     async getQuote(ticker: string) {

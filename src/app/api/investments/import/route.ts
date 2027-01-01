@@ -72,7 +72,7 @@ export async function POST(req: Request) {
     // Stato precedente (per il diff), prima di sostituire le holdings.
     const [{ data: existingAssets }, { data: existingHoldings }] = await Promise.all([
       supabase.from('assets').select('id, isin, ticker_gf, ticker_yahoo, name, asset_class, currency').eq('user_id', user.id),
-      supabase.from('holdings').select('asset_id, quantity, avg_cost, source, imported_at').eq('user_id', user.id),
+      supabase.from('holdings').select('asset_id, quantity, avg_cost').eq('user_id', user.id),
     ])
     const existingByIsin = new Map((existingAssets ?? []).map((a) => [a.isin, a]))
     const assetIdToIsin = new Map((existingAssets ?? []).map((a) => [a.id, a.isin]))
@@ -144,41 +144,28 @@ export async function POST(req: Request) {
     }
     const assetIdByIsin = new Map((upsertedAssets ?? []).map((a) => [a.isin, a.id]))
 
-    const { error: deleteError } = await supabase.from('holdings').delete().eq('user_id', user.id)
-    if (deleteError) {
-      return NextResponse.json({ error: `Errore sostituzione holdings: ${deleteError.message}` }, { status: 500 })
-    }
-
-    const holdingsToInsert = parsedRows
-      .map((row) => {
-        const assetId = assetIdByIsin.get(row.isin)
-        if (!assetId) return null
-        return {
-          user_id: user.id,
-          asset_id: assetId,
-          quantity: row.quantity,
-          avg_cost: row.avg_cost,
-          source: 'fineco_csv',
-          imported_at: new Date().toISOString(),
-        }
-      })
-      .filter((x): x is NonNullable<typeof x> => x !== null)
-
-    const { error: insertError } = await supabase.from('holdings').insert(holdingsToInsert)
-    if (insertError) {
-      // Le posizioni precedenti sono già state cancellate: si rimettono, così un
-      // import fallito non lascia il portafoglio vuoto.
-      // shortcut: non è una transazione, se cade anche questo insert le posizioni
-      // vanno reimportate; passare a una funzione SQL se succede davvero.
-      if (existingHoldings?.length) {
-        await supabase.from('holdings').insert(existingHoldings.map((h) => ({ ...h, user_id: user.id })))
-      }
-      return NextResponse.json({ error: `Errore inserimento holdings: ${insertError.message}` }, { status: 500 })
+    // Cancellazione e inserimento in un'unica transazione SQL: se qualcosa va
+    // storto le posizioni precedenti restano al loro posto.
+    const { data: importedCount, error: replaceError } = await supabase.rpc('replace_holdings', {
+      p_rows: parsedRows.map((row) => ({
+        // Un isin senza asset fa fallire la funzione, non sparisce dal portafoglio
+        asset_id: assetIdByIsin.get(row.isin) ?? '',
+        quantity: row.quantity,
+        avg_cost: row.avg_cost,
+      })),
+      p_source: 'fineco_csv',
+    })
+    if (replaceError) {
+      // PGRST202: la funzione non esiste ancora nel database
+      const message = replaceError.code === 'PGRST202'
+        ? 'Esegui prima la migrazione supabase/migrate_hardening.sql nel SQL Editor di Supabase'
+        : `Errore sostituzione posizioni, il portafoglio precedente è invariato: ${replaceError.message}`
+      return NextResponse.json({ error: message }, { status: 500 })
     }
 
     const afterIsins = new Set(parsedRows.map((r) => r.isin))
     const diff: ImportDiff = {
-      imported_positions: holdingsToInsert.length,
+      imported_positions: importedCount ?? 0,
       new_positions: parsedRows.filter((r) => !beforeByIsin.has(r.isin)).length,
       changed_positions: parsedRows.filter((r) => {
         const before = beforeByIsin.get(r.isin)

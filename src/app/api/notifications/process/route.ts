@@ -97,7 +97,7 @@ async function processUserNotifications(
       notifications.push({
         type: 'bill_due',
         title: `Fattura in scadenza: ${inv.name}`,
-        message: daysLeft <= 0 ? 'Scade oggi!' : `Scade tra ${daysLeft} giorno${daysLeft > 1 ? 'i' : ''}`,
+        message: daysLeft <= 0 ? 'Scade oggi!' : `Scade tra ${daysLeft} ${daysLeft === 1 ? 'giorno' : 'giorni'}`,
         data: { source_id: inv.id },
       })
     }

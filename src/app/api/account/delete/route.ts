@@ -24,36 +24,10 @@ export async function POST() {
     process.env.SUPABASE_SERVICE_ROLE_KEY!
   )
 
-  const uid = user.id
-  try {
-    await Promise.all([
-      supabase.from('transactions').delete().eq('user_id', uid),
-      supabase.from('invoices').delete().eq('user_id', uid),
-      supabase.from('goals').delete().eq('user_id', uid),
-      supabase.from('notifications').delete().eq('user_id', uid),
-      supabase.from('debt_items').delete().eq('user_id', uid),
-    ])
-    await supabase.from('monthly_budget_items').delete().eq('user_id', uid)
-    await supabase.from('monthly_budgets').delete().eq('user_id', uid)
-    await Promise.all([
-      supabase.from('expense_subcategories').delete().eq('user_id', uid),
-      supabase.from('income_categories').delete().eq('user_id', uid),
-      supabase.from('expense_categories').delete().eq('user_id', uid),
-      supabase.from('saving_categories').delete().eq('user_id', uid),
-    ])
-    await supabase.from('settings').delete().eq('user_id', uid)
-    await supabase.from('profiles').delete().eq('id', uid)
+  // Basta eliminare l'utente Auth: profiles e tutte le tabelle collegate si
+  // cancellano in cascata nella stessa transazione. Se fallisce non si perde nulla.
+  const { error } = await supabase.auth.admin.deleteUser(user.id)
+  if (error) return NextResponse.json({ error: error.message }, { status: 500 })
 
-    const { error: authError } = await supabase.auth.admin.deleteUser(uid)
-    if (authError) {
-      return NextResponse.json({ error: authError.message }, { status: 500 })
-    }
-
-    return NextResponse.json({ ok: true })
-  } catch (err) {
-    return NextResponse.json(
-      { error: err instanceof Error ? err.message : 'Errore durante l\'eliminazione' },
-      { status: 500 }
-    )
-  }
+  return NextResponse.json({ ok: true })
 }
