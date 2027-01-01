@@ -2,6 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { invalidateTransactionQueries } from '@/lib/invalidateTransactions'
 import { getMonthDateRange, getLocalDateString } from '@/lib/utils'
 import { buildInstallmentPlans } from '@/lib/installments'
 import type { InstallmentPlan, Transaction } from '@/types'
@@ -46,14 +47,6 @@ export function useInstallmentPlans(month?: number, year?: number) {
   })
 }
 
-function invalidateInstallmentQueries(queryClient: ReturnType<typeof useQueryClient>) {
-  queryClient.invalidateQueries({ queryKey: ['transactions'] })
-  queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-  queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
-  queryClient.invalidateQueries({ queryKey: ['annual_data'] })
-  queryClient.invalidateQueries({ queryKey: ['actual_amounts'] })
-}
-
 // Saldo anticipato: PayPal permette di pagare subito le rate residue. Le rate
 // non ancora addebitate vengono spostate a oggi, così escono dai mesi futuri
 // e pesano sul mese in cui il denaro è uscito davvero.
@@ -73,7 +66,7 @@ export function useSettleInstallmentPlanEarly() {
       if (error) throw error
       return data?.length ?? 0
     },
-    onSuccess: () => invalidateInstallmentQueries(queryClient),
+    onSuccess: () => invalidateTransactionQueries(queryClient),
   })
 }
 
@@ -95,6 +88,6 @@ export function useCancelRemainingInstallments() {
       if (error) throw error
       return data?.length ?? 0
     },
-    onSuccess: () => invalidateInstallmentQueries(queryClient),
+    onSuccess: () => invalidateTransactionQueries(queryClient),
   })
 }

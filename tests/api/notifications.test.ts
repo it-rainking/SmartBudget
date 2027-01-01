@@ -85,6 +85,16 @@ describe('/api/notifications/process', () => {
     expect(inserted).toHaveLength(1)
   })
 
+  it.each([[1, 'Scade tra 1 giorno'], [2, 'Scade tra 2 giorni']])('scadenza fra %i giorni: "%s"', async (days, message) => {
+    vi.useFakeTimers({ now: new Date('2026-03-10T12:00:00'), toFake: ['Date'] })
+    tables.goals = { data: [], error: null }
+    tables.invoices = { data: [{ id: 'i1', name: 'Luce', due_date: `2026-03-${10 + days}`, status: 'pending' }], error: null }
+    fetchMock.mockResolvedValue(Response.json({ ok: true }))
+    await process_(request('Bearer segreto'))
+    vi.useRealTimers()
+    expect(inserted).toMatchObject([{ message }])
+  })
+
   it('invio fallito: 502, con i soli conteggi nella risposta', async () => {
     fetchMock.mockResolvedValue(Response.json({ error: 'Invio non riuscito: telegram' }, { status: 502 }))
     const res = await process_(request('Bearer segreto'))

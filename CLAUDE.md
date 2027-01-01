@@ -41,7 +41,7 @@ tests/          vitest: finance, supabase, investments, installments, duplicates
 
 ## Convenzioni
 
-- **Data fetching**: solo React Query (`staleTime` 5 min, `retry` 1 ma non sugli errori di rete, che Supabase ha già ritentato; no refocus). Dati non caricati → `LoadError` da `@/components/ui`, mai valori a zero né form con i default. Chiavi: `['transactions', {month, year, ...}]`, `['monthly_kpis', m, y]`, `['annual_data', y]`, `['settings']`, `['recurring_expenses']`, `['investments_summary']`, ecc. Mutation → `invalidateQueries` in `onSuccess`.
+- **Data fetching**: solo React Query (`staleTime` 5 min, `retry` 1 ma non sugli errori di rete, che Supabase ha già ritentato; no refocus). Dati non caricati → `LoadError` da `@/components/ui`, mai valori a zero né form con i default. Chiavi: `['transactions', {month, year, ...}]`, `['monthly_kpis', m, y]`, `['annual_data', y]`, `['settings']`, `['recurring_expenses']`, `['investments_summary']`, ecc. Mutation → `invalidateQueries` in `onSuccess`; dopo ogni scrittura su `transactions` usare `invalidateTransactionQueries` (`src/lib/invalidateTransactions.ts`).
 - **Toast**: `useToast().showToast(msg, 'success'|'error'|'info')` (provider in `Providers.tsx`, funziona ovunque).
 - **Valuta**: `formatCurrency(n, settings?.currency || 'EUR')`.
 - **Date**: `date.split('-')` su stringhe `YYYY-MM-DD`, mai `new Date(date)` (problemi fuso). `getMonthDateRange(month, year)` in `utils.ts`.

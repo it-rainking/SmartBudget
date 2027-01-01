@@ -1,7 +1,7 @@
 {
   "name": "smartbudget",
-  "version": "0.4.4",
-  "lastPr": 91,
+  "version": "0.4.5",
+  "lastPr": 92,
   "description": "Piattaforma completa per la gestione delle finanze personali",
   "private": true,
   "scripts": {

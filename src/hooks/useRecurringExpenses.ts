@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { invalidateTransactionQueries } from '@/lib/invalidateTransactions'
 import { fetchAllRows } from '@/lib/supabaseFetchAll'
 import { clampDayInMonth, getMonthDateRange } from '@/lib/utils'
 import { groupRecurringCandidates, CANDIDATE_MIN_MONTHS } from '@/lib/recurring/detectCandidates'
@@ -160,11 +161,7 @@ export function useEnsureCurrentMonthRecurring() {
     },
     onSuccess: (createdCount) => {
       if (createdCount > 0) {
-        queryClient.invalidateQueries({ queryKey: ['transactions'] })
-        queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-        queryClient.invalidateQueries({ queryKey: ['annual_data'] })
-        queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
-        queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
+        invalidateTransactionQueries(queryClient)
       }
     },
   })
@@ -190,11 +187,7 @@ export function useGenerateRecurringBackfill() {
     },
     onSuccess: (createdCount) => {
       if (createdCount > 0) {
-        queryClient.invalidateQueries({ queryKey: ['transactions'] })
-        queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-        queryClient.invalidateQueries({ queryKey: ['annual_data'] })
-        queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
-        queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
+        invalidateTransactionQueries(queryClient)
       }
     },
   })
@@ -338,8 +331,7 @@ export function useImportRecurringCandidate() {
       return created as RecurringExpense
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
+      invalidateTransactionQueries(queryClient)
     },
   })
 }
