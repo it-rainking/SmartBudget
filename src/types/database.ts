@@ -358,6 +358,7 @@ export type Database = {
           is_recurring: boolean
           recurring_id: string | null
           recurring_expense_id: string | null
+          recurring_period: string | null
           installment_plan_id: string | null
           installment_number: number | null
           installment_count: number | null
@@ -382,6 +383,7 @@ export type Database = {
           is_recurring?: boolean
           recurring_id?: string | null
           recurring_expense_id?: string | null
+          recurring_period?: string | null
           installment_plan_id?: string | null
           installment_number?: number | null
           installment_count?: number | null
@@ -406,6 +408,7 @@ export type Database = {
           is_recurring?: boolean
           recurring_id?: string | null
           recurring_expense_id?: string | null
+          recurring_period?: string | null
           installment_plan_id?: string | null
           installment_number?: number | null
           installment_count?: number | null
@@ -965,6 +968,10 @@ export type Database = {
           manual_price: number | null
           manual_priced_at: string | null
         }[]
+      }
+      replace_holdings: {
+        Args: { p_rows: { asset_id: string; quantity: number; avg_cost: number }[]; p_source: string }
+        Returns: number
       }
     }
     Enums: {

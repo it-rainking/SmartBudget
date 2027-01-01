@@ -129,19 +129,19 @@ async function generateOccurrencesForMonth(userId: string, month: number, year: 
       notes: t.notes,
       is_recurring: true,
       recurring_expense_id: t.id,
+      recurring_period: startDate,
     }))
 
   if (toInsert.length === 0) return 0
 
-  const { error: insertError } = await supabase.from('transactions').insert(toInsert)
-  if (insertError) {
-    // Un'altra scheda ha generato le stesse occorrenze nel frattempo e l'indice
-    // unico (migrate_hardening.sql) ha respinto il blocco: non è un errore. Le
-    // eventuali occorrenze mancanti arrivano al prossimo giro.
-    if (insertError.code === '23505') return 0
-    throw insertError
-  }
-  return toInsert.length
+  // Se un'altra scheda ha generato le stesse occorrenze nel frattempo, l'indice
+  // unico (migrate_hardening.sql) le fa saltare e si inseriscono solo le altre.
+  const { data: created, error: insertError } = await supabase
+    .from('transactions')
+    .upsert(toInsert, { onConflict: 'recurring_expense_id,recurring_period', ignoreDuplicates: true })
+    .select('id')
+  if (insertError) throw insertError
+  return created?.length ?? 0
 }
 
 // Genera le occorrenze del mese corrente per tutti i modelli attivi. Pensata
