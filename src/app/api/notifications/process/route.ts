@@ -18,26 +18,45 @@ export async function POST(req: Request) {
   )
 
   // Recupera utenti con almeno un canale di notifica abilitato
-  const { data: usersSettings } = await supabase
+  const { data: usersSettings, error: settingsError } = await supabase
     .from('settings')
     .select('user_id, notify_email, notify_telegram')
     .or('notify_email.eq.true,notify_telegram.eq.true')
 
+  if (settingsError) {
+    return NextResponse.json({ error: 'Lettura delle preferenze di notifica fallita' }, { status: 500 })
+  }
   if (!usersSettings?.length) return NextResponse.json({ ok: true, processed: 0 })
+
+  // Serve per chiamare /send: senza, le notifiche verrebbero registrate come
+  // fatte ma mai spedite.
+  const origin = process.env.NEXT_PUBLIC_APP_URL
+  if (!origin) {
+    return NextResponse.json({ error: 'NEXT_PUBLIC_APP_URL non configurata' }, { status: 500 })
+  }
 
   const today = new Date().toISOString().split('T')[0]
   const results = await Promise.allSettled(
-    usersSettings.map((s) => processUserNotifications(supabase, s.user_id as string, today))
+    usersSettings.map((s) => processUserNotifications(supabase, s.user_id as string, today, origin))
   )
 
-  const sent = results.filter((r) => r.status === 'fulfilled').length
-  return NextResponse.json({ ok: true, processed: sent, failed: results.length - sent })
+  // Il motivo resta nei log del server: la risposta finisce nei log di GitHub
+  // Actions, pubblici, e riporta solo i conteggi.
+  const failures = results.filter((r) => r.status === 'rejected')
+  for (const f of failures) console.error('[notifiche]', f.reason instanceof Error ? f.reason.message : f.reason)
+
+  // Uno stato di errore fa fallire il workflow, altrimenti nessuno se ne accorge
+  return NextResponse.json(
+    { ok: failures.length === 0, processed: results.length - failures.length, failed: failures.length },
+    { status: failures.length > 0 ? 502 : 200 }
+  )
 }
 
 async function processUserNotifications(
   supabase: SupabaseClient<Database>,
   userId: string,
-  today: string
+  today: string,
+  origin: string
 ) {
   // 1. Recupera i dati necessari per il calcolo delle notifiche
   const [invoicesRes, goalsRes] = await Promise.all([
@@ -51,6 +70,8 @@ async function processUserNotifications(
       .eq('user_id', userId)
       .eq('is_completed', false),
   ])
+  const readError = invoicesRes.error ?? goalsRes.error
+  if (readError) throw new Error(`Lettura dati fallita: ${readError.message}`)
 
   const notifications: Array<{
     type: 'bill_due' | 'goal_progress'
@@ -76,7 +97,7 @@ async function processUserNotifications(
       notifications.push({
         type: 'bill_due',
         title: `Fattura in scadenza: ${inv.name}`,
-        message: daysLeft <= 0 ? 'Scade oggi!' : `Scade tra ${daysLeft} giorno${daysLeft > 1 ? 'i' : ''}`,
+        message: daysLeft <= 0 ? 'Scade oggi!' : `Scade tra ${daysLeft} ${daysLeft === 1 ? 'giorno' : 'giorni'}`,
         data: { source_id: inv.id },
       })
     }
@@ -100,11 +121,12 @@ async function processUserNotifications(
 
   // 2. Deduplicazione: scarta notifiche già generate nelle ultime 24h (stesso type + source_id)
   const since = new Date(Date.now() - 86400000).toISOString()
-  const { data: recent } = await supabase
+  const { data: recent, error: recentError } = await supabase
     .from('notifications')
     .select('type, data')
     .eq('user_id', userId)
     .gte('created_at', since)
+  if (recentError) throw new Error(`Lettura notifiche recenti fallita: ${recentError.message}`)
 
   const recentKeys = new Set(
     (recent ?? []).map(
@@ -126,12 +148,10 @@ async function processUserNotifications(
   if (insertError) throw new Error(`Salvataggio notifiche fallito: ${insertError.message}`)
 
   // 4. Invia ogni notifica tramite i canali configurati (email/Telegram)
-  const origin = process.env.NEXT_PUBLIC_APP_URL
-  if (!origin) return
   const secret = process.env.CRON_SECRET!
-  await Promise.allSettled(
-    newNotifs.map((n) =>
-      fetch(`${origin}/api/notifications/send`, {
+  const outcomes = await Promise.allSettled(
+    newNotifs.map(async (n) => {
+      const res = await fetch(`${origin}/api/notifications/send`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -139,6 +159,15 @@ async function processUserNotifications(
         },
         body: JSON.stringify({ user_id: userId, title: n.title, message: n.message }),
       })
-    )
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null
+        throw new Error(body?.error ?? `HTTP ${res.status}`)
+      }
+    })
   )
+  const undelivered = outcomes.filter((o) => o.status === 'rejected')
+  if (undelivered.length > 0) {
+    const reasons = [...new Set(undelivered.map((o) => (o.reason instanceof Error ? o.reason.message : String(o.reason))))]
+    throw new Error(`${undelivered.length} notifiche su ${newNotifs.length} non consegnate (${reasons.join('; ')})`)
+  }
 }

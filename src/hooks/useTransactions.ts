@@ -2,6 +2,7 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { invalidateTransactionQueries } from '@/lib/invalidateTransactions'
 import { getLocalDateString, getMonthDateRange, installmentDates, splitInstallments, PAYPAL_INSTALLMENT_COUNT } from '@/lib/utils'
 import type { Transaction, TransactionFormData } from '@/types'
 import { fetchAllRows } from '@/lib/supabaseFetchAll'
@@ -79,11 +80,7 @@ export function useCreateTransaction() {
       return transaction
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-      queryClient.invalidateQueries({ queryKey: ['annual_data'] })
-      queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
-      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
+      invalidateTransactionQueries(queryClient)
     },
   })
 }
@@ -125,11 +122,7 @@ export function useCreateInstallmentPlan() {
       return transactions
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-      queryClient.invalidateQueries({ queryKey: ['annual_data'] })
-      queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
-      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
+      invalidateTransactionQueries(queryClient)
     },
   })
 }
@@ -206,11 +199,7 @@ export function useConvertToInstallmentPlan() {
       }
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-      queryClient.invalidateQueries({ queryKey: ['annual_data'] })
-      queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
-      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
+      invalidateTransactionQueries(queryClient)
     },
   })
 }
@@ -231,11 +220,7 @@ export function useUpdateTransaction() {
       return transaction
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-      queryClient.invalidateQueries({ queryKey: ['annual_data'] })
-      queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
-      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
+      invalidateTransactionQueries(queryClient)
     },
   })
 }
@@ -253,11 +238,7 @@ export function useDeleteTransaction() {
       if (error) throw error
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-      queryClient.invalidateQueries({ queryKey: ['annual_data'] })
-      queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
-      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
+      invalidateTransactionQueries(queryClient)
     },
   })
 }
@@ -276,11 +257,7 @@ export function useDeleteInstallmentPlan() {
       if (error) throw error
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-      queryClient.invalidateQueries({ queryKey: ['annual_data'] })
-      queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
-      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
+      invalidateTransactionQueries(queryClient)
     },
   })
 }
