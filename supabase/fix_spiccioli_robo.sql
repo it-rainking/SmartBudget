@@ -3,7 +3,7 @@
 -- Facoltativo, da eseguire una volta nel SQL Editor di Supabase
 -- ============================================
 --
--- Dalla v0.4.0 l'import mette i versamenti "To Robo portfolio" sotto 50 € nella
+-- Dalla v0.5.0 l'import mette i versamenti "To Robo portfolio" sotto 50 € nella
 -- categoria di risparmio "Spiccioli". Reimportare il CSV non corregge quelli già
 -- presenti (vengono riconosciuti e saltati): lo fa questo script.
 -- Cambia solo la categoria: importi, date e totale dei risparmi non cambiano.
