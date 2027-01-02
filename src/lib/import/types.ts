@@ -35,7 +35,7 @@ export interface RawMovement {
 }
 
 export type CandidateStatus = 'import' | 'review' | 'skip'
-export type CategoryKey = 'investimenti' | 'satispay'
+export type CategoryKey = 'investimenti' | 'satispay' | 'spiccioli'
 
 /** Movimento classificato dalle regole, pronto per la revisione. */
 export interface StatementCandidate {

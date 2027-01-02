@@ -16,7 +16,7 @@ Versione completa dell'ex CLAUDE.md. Il `CLAUDE.md` in root è la versione compa
 
 | Layer | Tecnologia | Versione |
 |-------|-----------|---------|
-| Framework | Next.js (App Router, Turbopack) | 16.0.3 |
+| Framework | Next.js (App Router, Turbopack) | 16.5.3 |
 | UI | React + TailwindCSS | 19.2.0 / 4.x |
 | Backend | Supabase (PostgreSQL + Auth + RLS) | 2.84.0 |
 | SSR Auth | @supabase/ssr | 0.7.0 |
@@ -389,6 +389,15 @@ Sezione `SpendingPlanSection` della dashboard mensile, calcolo in `computeSpendi
 - Dati: `useMonthlyKPIs` espone `expenseRows` (spese del mese con i campi necessari); nessuna query in più oltre a `useRecurringExpenses`.
 - Migrazione DB: `supabase/migrate_spending_groups.sql` (colonna + valori iniziali per le categorie di default); `seed_categories.sql` crea le categorie nuove con il gruppo già valorizzato.
 
+### Widget iOS
+
+`scriptable/smartbudget-widget.js` (installazione: `docs/widget-ios.md`) legge `GET /api/widget/summary`, di sola lettura e per un solo utente.
+
+- **Accesso**: `Authorization: Bearer WIDGET_TOKEN` (almeno 32 caratteri, confronto a tempo costante). La route usa la service role key, che scavalca la RLS: ogni query filtra per `WIDGET_USER_ID`.
+- **Calcolo**: `buildWidgetSummary()` (`src/lib/widget/summary.ts`, testata in `tests/widget/`) sopra `src/lib/monthlyPlan.ts`, la stessa logica della dashboard mensile (entrate stimate, ricorrenze attese, portamonete).
+- **Numero principale** (`headline.kind`): `perDay`; `remaining` se l'ultima spesa variabile ha più di 3 giorni; `over` se il budget è sforato. "Oggi" è calcolato su Europe/Rome.
+- **Spiccioli**: per categoria, `null` se nel mese non ce ne sono. `spiccioli + otherSavings` = totale risparmi della dashboard.
+
 ### Invoice status dinamico
 
 `applyDynamicStatus()` in `useInvoices.ts` calcola `overdue` confrontando `due_date < today` lato client, non si fida solo del valore nel DB.
@@ -442,10 +451,10 @@ Stesso modal di `/transazioni`: `parseStatementFile()` (`src/lib/import/index.ts
 
 - **Fineco** (`fineco.ts`, export movimenti `.xlsx` letto da `xlsx.ts` con `fflate`): cerca la riga `Data_Operazione … Stato`, legge l'intestatario dalla riga "Intestazione Conto Corrente". Data = `Data_Valuta` (per le carte di debito `Data_Operazione` è il giorno di contabilizzazione). Descrizione = `Descrizione_Completa`.
 - **Revolut** (`revolut.ts`, `.csv`): data = `Data di completamento`, `Costo` sommato alla spesa. Se il file è stato salvato da Excel (separatore `;`, importi interi) gli importi interi sono divisi per 100 e la catena dei saldi (saldo precedente + importo − costo = saldo, per prodotto) marca da verificare le righe che non tornano.
-- **Regole** (`rules.ts`), su testo maiuscolo senza spazi perché Fineco spezza le parole: scartati compravendita titoli, addebito mensile carta di credito (`ESTRATTO CONTO … CARTA`/Nexi/Amex), giroconti (causale "giroconto" o beneficiario/ordinante = intestatario), ricariche/cambi/salvadanai Revolut, movimenti non contabilizzati o non completati. Robo portfolio e bonifici verso crypto → `saving` categoria Investimenti; dividendi e interessi → entrata Investimenti, ritenute → spesa Investimenti. Da verificare: ricarica Satispay (categoria Satispay), PayPal, valuta estera, saldo che non torna.
+- **Regole** (`rules.ts`), su testo maiuscolo senza spazi perché Fineco spezza le parole: scartati compravendita titoli, addebito mensile carta di credito (`ESTRATTO CONTO … CARTA`/Nexi/Amex), giroconti (causale "giroconto" o beneficiario/ordinante = intestatario), ricariche/cambi/salvadanai Revolut, movimenti non contabilizzati o non completati. Robo portfolio da 50 € in su e bonifici verso crypto → `saving` categoria Investimenti; Robo portfolio sotto 50 € (arrotondamenti, `ROBO_DEPOSIT_MIN` in `src/lib/spiccioli.ts`) → `saving` categoria Spiccioli, storico corretto a parte da `supabase/fix_spiccioli_robo.sql`; dividendi e interessi → entrata Investimenti, ritenute → spesa Investimenti. Da verificare: ricarica Satispay (categoria Satispay), PayPal, valuta estera, saldo che non torna.
 - **external_id**: `banca:hash(banca|data|centesimi|descrizione|ora inizio|occorrenza)`, stabile tra export diversi dello stesso periodo. Colonne `import_source`/`external_id` su `transactions`, indice unico `(user_id, external_id)` (`supabase/migrate_import_source.sql`): reimportare lo stesso estratto non duplica nulla.
 - **Doppioni** (`dedupe.ts`, sulle transazioni del periodo ±3 giorni, lette a pagine da 1000 in `useImportStatement.ts`): external_id o data+importo+descrizione uguali → scartato; PayPal che corrisponde a una rata (`findImportedInstallmentDuplicates`) → scartato; possibile doppione con i criteri di `src/lib/duplicates.ts` → l'utente sceglie salta (default) / importa / sostituisci. "Sostituisci" aggiorna data, importo e descrizione della riga esistente e ne conserva categoria e note.
-- Categorie Investimenti (entrate/spese/risparmi) e Satispay (spese) create al primo uso se mancano. Tutto il resto, entrate e risparmi compresi, va in "Non categorizzato" del proprio tipo, creata al primo uso: `transactions.category_id` è NOT NULL e un solo `null` faceva fallire l'intero lotto.
+- Categorie Investimenti (entrate/spese/risparmi), Satispay (spese) e Spiccioli (risparmi) create al primo uso se mancano. Tutto il resto, entrate e risparmi compresi, va in "Non categorizzato" del proprio tipo, creata al primo uso: `transactions.category_id` è NOT NULL e un solo `null` faceva fallire l'intero lotto.
 - **Inserimento** (`rows.ts` + `useImportStatement.ts`): `buildImportRows()` controlla data, importo, impronta e categoria prima dell'invio (righe non valide → nessun inserimento, messaggio con riga e motivo); upsert a lotti da 200 (`IMPORT_BATCH_SIZE`) con `ignoreDuplicates`. Un errore di lotto (`batchError()`) indica l'intervallo e quante righe sono già entrate: riprovare è sicuro grazie all'external_id. `errorMessage()` traduce anche i `PostgrestError`, che non sono istanze di `Error` (prima finivano nel generico "Errore durante l'importazione").
 - **Import CSV/OFX generico** (`useImportTransactions.ts`): stesso ripiego "Non categorizzato" per tipo (`ensureCategory()` esportata da `useImportStatement.ts`), insert a lotti da 200 con `batchError()` e stessa sezione "Assegna categorie" a fine import.
 - **Assegna categorie** (`AssignImportedCategories.tsx`, passo finale del modal): i movimenti appena importati in "Non categorizzato" raggruppati per tipo e descrizione (`groupUncategorized()`), una categoria per gruppo salvata con `useAssignImportedCategory()` (update a blocchi di 100 id). "Suggerisci con AI" usa `/api/ai/categorize` e precompila solo categorie del tipo giusto; salva sempre l'utente.

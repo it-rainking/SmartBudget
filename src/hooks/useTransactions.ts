@@ -8,6 +8,7 @@ import type { Transaction, TransactionFormData } from '@/types'
 import { fetchAllRows } from '@/lib/supabaseFetchAll'
 import { comparisonDay, historyCutoff, referenceIncome, resolveMonthIncome } from '@/lib/finance/monthly'
 import type { PlanExpense } from '@/lib/kakebo'
+import { incomeHistoryStart } from '@/lib/monthlyPlan'
 
 interface TransactionFilters {
   month?: number
@@ -298,10 +299,7 @@ export function useMonthlyKPIs(month?: number, year?: number) {
 
   // Range dei 12 mesi precedenti (esclude il mese target), usato per stimare
   // un'entrata "attesa" finché lo stipendio del mese non è ancora registrato.
-  const histStartDate = new Date(y, m - 13, 1)
-  const histStartM = histStartDate.getMonth() + 1
-  const histStartY = histStartDate.getFullYear()
-  const { startDate: histStart } = getMonthDateRange(histStartM, histStartY)
+  const histStart = incomeHistoryStart(m, y)
 
   const daysInMonth = new Date(y, m, 0).getDate()
   // Giorni trascorsi del mese (oggi incluso): base di media giornaliera e di

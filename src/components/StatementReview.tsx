@@ -3,11 +3,12 @@
 import { useState } from 'react'
 import { formatCurrency, formatDate } from '@/lib/utils'
 import { comparePair } from '@/lib/duplicates'
+import { SPICCIOLI_CATEGORY_NAME } from '@/lib/spiccioli'
 import { STATEMENT_SOURCE_LABELS, isSelected, type DuplicateDecision, type ReviewItem, type StatementSource } from '@/lib/import'
 
 const TYPE_COLORS = { income: 'text-emerald-600 dark:text-emerald-400', expense: 'text-red-600 dark:text-red-400', saving: 'text-blue-600 dark:text-blue-400' }
 const TYPE_SIGN = { income: '+', expense: '−', saving: '→' }
-const CATEGORY_LABELS = { investimenti: 'Investimenti', satispay: 'Satispay' }
+const CATEGORY_LABELS = { investimenti: 'Investimenti', satispay: 'Satispay', spiccioli: SPICCIOLI_CATEGORY_NAME }
 const DECISIONS: { value: DuplicateDecision; label: string }[] = [
   { value: 'skip', label: 'Salta' },
   { value: 'import', label: 'Importa' },

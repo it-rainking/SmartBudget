@@ -19,8 +19,8 @@ import { useAllExpenseCategories } from '@/hooks/useCategories'
 import { useSettings } from '@/hooks/useSettings'
 import { formatMonthParam, useSelectedMonth } from '@/hooks/useSelectedMonth'
 import { useHorizontalSwipe } from '@/hooks/useHorizontalSwipe'
-import { formatCurrency, formatMonth, getLocalDateString, getMonthDateRange } from '@/lib/utils'
-import { computeSpendingPlan, type SpendingGroup } from '@/lib/kakebo'
+import { formatCurrency, formatMonth, getLocalDateString } from '@/lib/utils'
+import { buildMonthlyPlan } from '@/lib/monthlyPlan'
 import { balanceSnapshot } from '@/lib/finance/balance'
 import { categoryTotals, topCategoryOf, type CategoryTotal } from '@/lib/finance/categories'
 import { describeChange, formatShare, formatShareOfIncome } from '@/lib/finance/monthly'
@@ -85,25 +85,16 @@ export default function DashboardMensilePage() {
 
   const spendingPlan = useMemo(() => {
     if (!kpis) return null
-    const groupByCategory: Record<string, SpendingGroup | null> = {}
-    expenseCategories?.forEach((c) => { groupByCategory[c.id] = c.spending_group ?? null })
-    // Modelli ricorrenti attivi già iniziati che nel mese non hanno ancora
-    // un'occorrenza: uscite fisse attese, non ancora registrate
-    const { endDate } = getMonthDateRange(selectedMonth, selectedYear)
-    const generated = new Set(kpis.expenseRows.map((t) => t.recurring_expense_id).filter(Boolean))
-    const plannedFixed = (recurringModels ?? [])
-      .filter((r) => r.is_active && r.start_date <= endDate && !generated.has(r.id))
-      .map((r) => ({ amount: Number(r.amount) }))
-    return computeSpendingPlan({
+    return buildMonthlyPlan({
       month: selectedMonth,
       year: selectedYear,
+      today: getLocalDateString(),
       income,
       savings: kpis.totalSavings,
       debts: kpis.totalDebts,
       expenses: kpis.expenseRows,
-      groupByCategory,
-      plannedFixed,
-      today: getLocalDateString(),
+      categories: expenseCategories ?? [],
+      recurringModels: recurringModels ?? [],
     })
   }, [kpis, expenseCategories, recurringModels, selectedMonth, selectedYear, income])
 
