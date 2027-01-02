@@ -1,10 +1,10 @@
 'use client'
 
 import { Tag } from 'lucide-react'
-import { Modal } from '@/components/ui'
+import { LoadError, Modal } from '@/components/ui'
 import { useTransactions } from '@/hooks/useTransactions'
 import { formatCurrency, formatMonth } from '@/lib/utils'
-import type { ExpenseCategory } from '@/types'
+import { UNCATEGORIZED_ID, type CategoryTotal } from '@/lib/finance/categories'
 
 // Modal che elenca tutte le singole spese di una categoria nel mese selezionato.
 // È un componente separato così la query sulle transazioni parte solo quando
@@ -14,22 +14,17 @@ export function CategoryExpensesModal({
   month,
   year,
   currency,
-  totalForCategory,
   onClose,
 }: {
-  category: ExpenseCategory
+  category: CategoryTotal
   month: number
   year: number
   currency: string
-  totalForCategory: number
   onClose: () => void
 }) {
-  const { data: transactions, isLoading } = useTransactions({
-    month,
-    year,
-    type: 'expense',
-    category_id: category.id,
-  })
+  const { data: expenses, isLoading, refetch } = useTransactions({ month, year, type: 'expense' })
+  // Una voce può riunire più category_id (vedi categoryTotals)
+  const transactions = expenses?.filter((t) => category.categoryIds.includes(t.category_id))
   const fmt = (n: number) => formatCurrency(n, currency)
 
   return (
@@ -42,16 +37,27 @@ export function CategoryExpensesModal({
           </div>
           <div className="min-w-0">
             <h2 id="category-detail-title" className="text-base font-bold text-zinc-900 dark:text-white truncate">{category.name}</h2>
-            <p className="text-xs text-zinc-500 dark:text-zinc-400">{formatMonth(month, year)} · {fmt(totalForCategory)}</p>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">{formatMonth(month, year)} · {fmt(category.total)}</p>
           </div>
         </div>
         <button type="button" onClick={onClose} aria-label="Chiudi" className="text-zinc-500 dark:text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 shrink-0">✕</button>
       </div>
 
       <div className="overflow-y-auto p-2">
+        {category.id === UNCATEGORIZED_ID && (
+          <p className="px-4 py-2 text-xs text-zinc-500 dark:text-zinc-400">
+            Per assegnare una categoria apri la spesa da Movimenti.
+          </p>
+        )}
         {isLoading ? (
           <p className="p-6 text-center text-sm text-zinc-500 dark:text-zinc-400">Caricamento...</p>
-        ) : !transactions || transactions.length === 0 ? (
+        ) : !transactions ? (
+          <LoadError
+            title="Non riesco a caricare le spese"
+            description="Controlla la connessione e riprova."
+            onRetry={() => refetch()}
+          />
+        ) : transactions.length === 0 ? (
           <p className="p-6 text-center text-sm text-zinc-500 dark:text-zinc-400">Nessuna spesa registrata per questa categoria</p>
         ) : (
           <div className="divide-y divide-zinc-100 dark:divide-zinc-700/50">

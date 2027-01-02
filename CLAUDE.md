@@ -5,7 +5,7 @@ Gestione finanze personali (privati, coppie, famiglie, autonomi). UI in italiano
 
 ## Stack
 
-Next.js 16.0.3 (App Router, Turbopack) · React 19.2 + Tailwind 4 · Supabase 2.84 (Postgres + Auth + RLS) · `@supabase/ssr` 0.7 · React Query 5.90 · Chart.js 4.5 + react-chartjs-2 5.3 · TypeScript strict · Vitest.
+Next.js 16 (App Router, Turbopack) · React 19.2 + Tailwind 4 · Supabase JS 2.x (Postgres + Auth + RLS) · `@supabase/ssr` · React Query 5 · Chart.js 4 + react-chartjs-2 5 · TypeScript strict · Vitest. Versioni esatte: `package.json`.
 
 ## Routing
 
@@ -20,11 +20,11 @@ Il middleware (`src/middleware.ts`) rinnova la sessione con `getClaims()`, non g
 
 RLS su tutte le tabelle con `user_id = auth.uid()`. Tabelle globali (non per-utente): `isin_ticker_lookup`, `fx_rates`.
 Principali: `profiles`, `settings`, `{income,expense,saving}_categories`, `expense_subcategories`, `transactions`, `recurring_expenses`, `invoices`, `goals`, `debt_items`, `monthly_budgets(+_items)`, `notifications`, `assets`, `holdings`, `price_snapshots`, `manual_prices`, `pension_comparisons`, `dismissed_duplicates`. Colonne chiave e note: `docs/ARCHITETTURA.md`.
-RPC: `get_balance_flow_before(p_date)`, `create_default_categories(p_user_id)`, `get_investment_summary(p_user_id)`.
+RPC: `replace_holdings(p_rows, p_source)` (import portafoglio, atomica), `get_balance_flow_before(p_date)`, `create_default_categories(p_user_id)`, `get_investment_summary(p_user_id)`.
 Migrazioni in `supabase/` (`migrate_*.sql`, anche riflesse in `schema.sql`/`rls_policies.sql`).
 `supabase/check_and_fix_migrations.sql`: controlla e applica solo ciò che manca di tutte le migrazioni (tranne `migrate_dedupe_categories`), report finale; idempotente. Nuova migrazione → aggiungere lì i suoi controlli.
 
-**Supabase 2.84**: ogni tabella del tipo `Database` richiede `Relationships: []` (anche vuota); FK dichiarate con `foreignKeyName`, `columns`, `isOneToOne`, `referencedRelation`, `referencedColumns`; lo schema `public` deve avere `Views`, `Enums`, `CompositeTypes`.
+**Tipi Supabase (`src/types/database.ts`)**: ogni tabella del tipo `Database` richiede `Relationships: []` (anche vuota); FK dichiarate con `foreignKeyName`, `columns`, `isOneToOne`, `referencedRelation`, `referencedColumns`; lo schema `public` deve avere `Views`, `Enums`, `CompositeTypes`.
 
 ## Struttura
 
@@ -38,12 +38,12 @@ src/lib/        supabase(.ts|-server.ts), utils, kakebo, duplicates, installment
                 monthlyPlan (ingressi del portamonete, condivisi da dashboard e widget), widget/, spiccioli
 scriptable/     widget iOS per Scriptable (docs/widget-ios.md)
 src/types/      database.ts (Supabase), index.ts (dominio), investments.ts
-tests/          vitest: investments, installments, duplicates, kakebo, pension, import, ai, categories, widget
+tests/          vitest: finance, supabase, investments, installments, duplicates, kakebo, pension, import, ai, categories, goals, recurring, widget
 ```
 
 ## Convenzioni
 
-- **Data fetching**: solo React Query (`staleTime` 5 min, `retry` 1, no refocus). Chiavi: `['transactions', {month, year, ...}]`, `['monthly_kpis', m, y]`, `['annual_data', y]`, `['settings']`, `['recurring_expenses']`, `['investments_summary']`, ecc. Mutation → `invalidateQueries` in `onSuccess`.
+- **Data fetching**: solo React Query (`staleTime` 5 min, `retry` 1 ma non sugli errori di rete, che Supabase ha già ritentato; no refocus). Dati non caricati → `LoadError` da `@/components/ui`, mai valori a zero né form con i default. Chiavi: `['transactions', {month, year, ...}]`, `['monthly_kpis', m, y]`, `['annual_data', y]`, `['settings']`, `['recurring_expenses']`, `['investments_summary']`, ecc. Mutation → `invalidateQueries` in `onSuccess`; dopo ogni scrittura su `transactions` usare `invalidateTransactionQueries` (`src/lib/invalidateTransactions.ts`).
 - **Toast**: `useToast().showToast(msg, 'success'|'error'|'info')` (provider in `Providers.tsx`, funziona ovunque).
 - **Valuta**: `formatCurrency(n, settings?.currency || 'EUR')`.
 - **Date**: `date.split('-')` su stringhe `YYYY-MM-DD`, mai `new Date(date)` (problemi fuso). `getMonthDateRange(month, year)` in `utils.ts`.
@@ -58,13 +58,17 @@ tests/          vitest: investments, installments, duplicates, kakebo, pension, 
 ## Regole di dominio (non ovvie)
 
 - **Eccezionali** (`is_exceptional`): contano nei totali reali, **esclusi** da trend/medie/budget/alert/insight AI (serie `ordinary*`).
-- **Saldo netto vs disponibile**: `balance` = flusso del mese (può usare stime di stipendio); `openingBalance/closingBalance/dailyBalances` = stock reale da `initial_balance`, **mai** basato su stime.
+- **Entrate del mese e percentuali** (`src/lib/finance/monthly.ts`, testata): base unica `effectiveIncome`. Stima (mediana dei mesi chiusi) solo nel mese in corso/futuro con entrate < 80% del tipico; quote `null` → "—" se le entrate sono < 10% delle uscite. Variazioni sempre con `describeChange`. Mai calcolare percentuali su entrate o mese precedente nei componenti.
+- **Saldo netto vs disponibile**: `balance` = flusso del mese (può usare stime di stipendio); `openingBalance/dailyBalances` = stock reale da `initial_balance`, **mai** basato su stime. Nel mese corrente si ferma a oggi; i movimenti con data futura vanno in "previsto a fine mese" (`balanceSnapshot`).
+- **Spese per categoria**: `categoryTotals`, la somma delle voci è sempre il totale spese. `useAllExpenseCategories` per leggere lo storico, `useExpenseCategories` (solo attive) per i form.
+- **Dashboard annuale**: `aggregateYear` in `src/lib/finance/annual.ts` (testata). Debiti nel saldo; anno in corso confrontato allo stesso giorno (`toDate`); mese migliore/peggiore solo fra i mesi conclusi con movimenti.
 - **Rate PayPal**: ogni rata è una normale riga in `transactions` (stesso `installment_plan_id`); "addebitata" = `date <= oggi`, calcolato lato client. Il numero di rate viene da `installment_count`.
 - **Spese ricorrenti**: modello in `recurring_expenses`; le occorrenze sono righe `transactions` con `recurring_expense_id`. Generazione idempotente (`useEnsureCurrentMonthRecurring`, backfill fino a 24 mesi). Eliminare un modello non tocca lo storico.
 - **Portamonete Kakebo**: logica pura in `src/lib/kakebo.ts` (budget variabile = entrate − fisse − risparmi − debiti).
 - **Widget iOS** (`/api/widget/summary`, un solo utente): `WIDGET_TOKEN` + service role, quindi ogni query filtra per `user_id`. Euro al giorno solo se l'ultima spesa variabile ha al massimo 3 giorni, altrimenti residuo del mese.
 - **Spiccioli Revolut**: "To Robo portfolio" sotto `ROBO_DEPOSIT_MIN` (50 €, `src/lib/spiccioli.ts`) → risparmio "Spiccioli", da lì in su → Investimenti. Il widget legge la categoria.
-- **Investimenti**: controvalore = `quantità × prezzo / price_divisor`; prezzo con precedenza `market` > `manual` > `cost`; posizioni in valuta senza cambio **escluse** dai totali, mai sommare valute diverse. `holdings` sostituite integralmente a ogni import CSV.
+- **Investimenti**: controvalore = `quantità × prezzo / price_divisor`; prezzo con precedenza `market` > `manual` > `cost`; posizioni in valuta senza cambio **escluse** dai totali, mai sommare valute diverse. Prezzo convertito dalla valuta di quotazione (anche pence) a quella della posizione; tutto in `src/lib/investments/summary.ts` (testata). `holdings` sostituite integralmente a ogni import CSV.
+- **Obiettivi**: percentuale (per difetto), scadenza e progresso complessivo solo da `src/lib/goals.ts` (testata).
 - **Invoice status**: `overdue` calcolato lato client (`applyDynamicStatus`).
 - **Import CSV/OFX**: categorie risolte per nome case-insensitive; senza match → "Non categorizzato" (spese) o badge ⚠️ in anteprima.
 - **Import estratti Fineco/Revolut** (`src/lib/import/`): regole di scarto (giroconti, addebito carta, compravendita titoli) e doppioni via `external_id` (UNIQUE `user_id, external_id`, migrazione `migrate_import_source.sql`); CSV Revolut salvato da Excel = importi ×100, corretti e verificati sulla catena dei saldi.
@@ -91,5 +95,5 @@ tests/          vitest: investments, installments, duplicates, kakebo, pension, 
 
 ## Stato
 
-Phase 0–6 ✅ · 7 (UX/bug fix) 🔄 · 8 (notifiche email/Telegram) 🔄 · 9 (OFX + AI) 📋 · 10 (i18n, multi-account) 🔮 · 11 (investimenti) 🔄 richiede setup manuale (`docs/investimenti-setup.md`).
+Phase 0–6 ✅ · 7 (UX/bug fix) 🔄 · 8 (notifiche email/Telegram) 🔄 · 9 (OFX + AI) 🔄 · 10 (i18n, multi-account) 🔮 · 11 (investimenti) 🔄 richiede setup manuale (`docs/investimenti-setup.md`).
 Bug noto: dismiss delle notifiche computed non persiste al refresh. Backlog: aggregazione annuale lato SQL (`useAnnualData.ts`).

@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { invalidateTransactionQueries } from '@/lib/invalidateTransactions'
 import { addDays } from '@/lib/utils'
 import { findImportedInstallmentDuplicates, INSTALLMENT_IMPORT_TOLERANCE_DAYS } from '@/lib/installments'
 import type { ParsedTransaction } from '@/lib/importParsers'
@@ -120,10 +121,12 @@ export function useImportTransactions() {
 
       return { inserted, skipped: rows.length - unique.length, uncategorized }
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-      queryClient.invalidateQueries({ queryKey: ['annual_data'] })
+    // Anche dopo un errore: i blocchi già inseriti restano nel database
+    onSettled: () => {
+      invalidateTransactionQueries(queryClient)
+      queryClient.invalidateQueries({ queryKey: ['income_categories'] })
+      queryClient.invalidateQueries({ queryKey: ['expense_categories'] })
+      queryClient.invalidateQueries({ queryKey: ['saving_categories'] })
     },
   })
 }

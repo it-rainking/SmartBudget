@@ -7,7 +7,7 @@ import { useSettings } from '@/hooks/useSettings'
 import { useDeleteManualPrice, useImportCsv, useInvestments, useSetManualPrices } from '@/hooks/useInvestments'
 import { formatCurrency, getLocalDateString } from '@/lib/utils'
 import type { AssetClass, ImportDiff, InvestmentPosition } from '@/types/investments'
-import { Modal } from '@/components/ui/Modal'
+import { LoadError, Modal } from '@/components/ui'
 
 const ASSET_CLASS_LABELS: Record<AssetClass, string> = {
   etf_equity: 'ETF Azionari',
@@ -304,7 +304,7 @@ function ManualPricesPanel({
 
 export default function InvestimentiPage() {
   const { data: settings } = useSettings()
-  const { data: summary, isLoading, error: summaryError } = useInvestments()
+  const { data: summary, isLoading, error: summaryError, refetch } = useInvestments()
   const importCsv = useImportCsv()
   const { showToast } = useToast()
   const fileInputRef = useRef<HTMLInputElement>(null)
@@ -367,15 +367,7 @@ export default function InvestimentiPage() {
   const tabPnlAbs = tabMarketValue - tabCost
   const tabWeight = tabPositions.reduce((sum, p) => sum + p.weight_pct, 0)
 
-  // Variazione del giorno sui valori già convertiti: le posizioni senza cambio
-  // non entrano nel totale, quindi non devono entrare neanche qui.
-  const dailyChangeAbs = positions.reduce(
-    (sum, p) => sum + (p.change_pct !== null && p.market_value_base !== null ? (p.market_value_base * p.change_pct) / 100 : 0),
-    0
-  )
-  const dailyChangePct = summary && summary.total_market_value > 0
-    ? (dailyChangeAbs / summary.total_market_value) * 100
-    : 0
+  const daily = summary?.daily_change ?? null
 
   const positionsStale = summary?.positions_as_of ? daysSince(summary.positions_as_of) > POSITIONS_STALE_DAYS : false
 
@@ -433,21 +425,19 @@ export default function InvestimentiPage() {
           <p className="text-zinc-600 dark:text-zinc-400">Portafoglio titoli importato da Fineco, prezzi da Google Finance</p>
         </div>
 
-        {summaryError && (
-          <div className="px-4 py-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg text-sm text-red-700 dark:text-red-400">
-            <p className="font-medium mb-1">Portafoglio non caricato</p>
-            <p>{summaryError instanceof Error ? summaryError.message : 'Errore nel caricamento del portafoglio'}</p>
-            <p className="mt-1 text-xs">
-              Se è il primo utilizzo, verifica di aver eseguito la migration <code>supabase/migrate_investments.sql</code> sul progetto Supabase.
-            </p>
-          </div>
+        {!isLoading && (summaryError || !summary) && (
+          <LoadError
+            title={summary ? 'Portafoglio non aggiornato' : 'Portafoglio non caricato'}
+            description={`${summaryError instanceof Error ? summaryError.message.replace(/\.$/, '') : 'Controlla la connessione e riprova'}. Al primo utilizzo serve la migrazione supabase/migrate_investments.sql.`}
+            onRetry={() => refetch()}
+          />
         )}
 
         {isLoading ? (
           <div className="bg-white dark:bg-zinc-800 rounded-xl p-12 shadow-sm border border-zinc-100 dark:border-zinc-700 text-center text-zinc-500 dark:text-zinc-400">
             Caricamento...
           </div>
-        ) : (
+        ) : summary && (
           <>
             {/* Header card: valore totale, P&L, badge provenienza */}
             {positions.length > 0 && summary && (
@@ -465,9 +455,22 @@ export default function InvestimentiPage() {
                   </div>
                   <div>
                     <p className="text-xs text-zinc-500 dark:text-zinc-400 uppercase tracking-wide mb-2">Variazione giornaliera</p>
-                    <p className={`text-2xl font-bold ${pnlColor(dailyChangeAbs)}`}>
-                      {fmt(dailyChangeAbs)} <span className="text-base">({dailyChangePct.toFixed(2)}%)</span>
-                    </p>
+                    {daily ? (
+                      <>
+                        <p className={`text-2xl font-bold ${pnlColor(daily.abs)}`}>
+                          {fmt(daily.abs)} <span className="text-base">({daily.pct.toFixed(2)}%)</span>
+                        </p>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">
+                          seduta del {formatDateTime(daily.as_of)}
+                          {daily.covered_positions < positions.length && ` · calcolata su ${daily.covered_positions} di ${positions.length} posizioni`}
+                        </p>
+                      </>
+                    ) : (
+                      <>
+                        <p className="text-2xl font-bold text-zinc-500">—</p>
+                        <p className="text-xs text-zinc-500 dark:text-zinc-400 mt-0.5">nessuna quotazione disponibile</p>
+                      </>
+                    )}
                   </div>
                 </div>
                 {manualToRefresh.length > 0 && (
@@ -507,6 +510,12 @@ export default function InvestimentiPage() {
                     </button>
                   </div>
                 )}
+                {summary.unconverted_price_currencies.length > 0 && (
+                  <div className="mt-4 px-4 py-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-700 dark:text-amber-400">
+                    Alcuni titoli sono quotati in {summary.unconverted_price_currencies.join(', ')} e il cambio non è
+                    ancora disponibile: finché manca valgono il prezzo inserito a mano o il costo di carico.
+                  </div>
+                )}
                 {summary.unconverted_currencies.length > 0 && (
                   <div className="mt-4 px-4 py-3 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-800 rounded-lg text-sm text-amber-700 dark:text-amber-400">
                     Cambio non disponibile per {summary.unconverted_currencies.join(', ')} →{' '}
@@ -520,7 +529,7 @@ export default function InvestimentiPage() {
                     Portafoglio in più valute ({summary.currencies.join(', ')}): i totali sono convertiti
                     in {summary.base_currency}
                     {summary.fx_as_of && ` al cambio del ${formatDateTime(summary.fx_as_of)}`}. Gli importi
-                    delle singole posizioni restano nella valuta di quotazione.
+                    delle singole posizioni restano nella loro valuta.
                   </div>
                 )}
                 <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-zinc-100 dark:border-zinc-700">
@@ -535,7 +544,7 @@ export default function InvestimentiPage() {
                     Posizioni Fineco al {summary.positions_as_of ? formatDateTime(summary.positions_as_of) : 'N/D'}
                   </span>
                   <span className="text-xs px-2.5 py-1 rounded-full font-medium bg-zinc-100 dark:bg-zinc-700 text-zinc-600 dark:text-zinc-300">
-                    Prezzi Google Finance {summary.prices_as_of ? formatTime(summary.prices_as_of) : 'in attesa di aggiornamento'}
+                    Prezzi Google Finance {summary.prices_as_of ? `al ${formatDateTime(summary.prices_as_of)}, ${formatTime(summary.prices_as_of)}` : 'in attesa di aggiornamento'}
                   </span>
                 </div>
               </div>
@@ -678,6 +687,11 @@ export default function InvestimentiPage() {
                               <td className="px-4 py-2.5 text-zinc-600 dark:text-zinc-400 whitespace-nowrap">{fmtIn(p.avg_cost, p.currency)}</td>
                               <td className="px-4 py-2.5 text-zinc-600 dark:text-zinc-400 whitespace-nowrap">
                                 {p.price_origin === 'market' && fmtIn(p.last_price!, p.currency)}
+                                {p.quoted_price !== null && p.quoted_currency !== p.currency && (
+                                  <span className="block text-xs text-zinc-400 dark:text-zinc-500">
+                                    quotato {fmtIn(p.quoted_price, p.quoted_currency)}
+                                  </span>
+                                )}
                                 {p.price_origin === 'manual' && (
                                   <span className="text-sky-700 dark:text-sky-400" title={`Prezzo inserito a mano il ${formatDateTime(p.manual_priced_at!)}`}>
                                     {fmtIn(p.manual_price!, p.currency)}

@@ -5,9 +5,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { useInvoices } from '@/hooks/useInvoices'
 import { useGoals } from '@/hooks/useGoals'
+import { goalPercent, isGoalReached } from '@/lib/goals'
 import { useMonthlyKPIs } from '@/hooks/useTransactions'
 import { useMonthlyBudget } from '@/hooks/useBudget'
 import { useSettings } from '@/hooks/useSettings'
+import { describeChange, isIncomeMeaningful } from '@/lib/finance/monthly'
 import { getLocalDateString, daysBetween, formatCurrency } from '@/lib/utils'
 
 export interface AppNotification {
@@ -33,6 +35,7 @@ export function useNotifications() {
 
   const notifications = useMemo<AppNotification[]>(() => {
     const items: AppNotification[] = []
+    const fmt = (n: number) => formatCurrency(n, currency)
 
     // Fatture in scadenza nei prossimi 7 giorni
     invoices?.forEach(inv => {
@@ -63,14 +66,13 @@ export function useNotifications() {
 
     // Obiettivi quasi completati (>= 90%)
     goals?.filter(g => !g.is_completed).forEach(g => {
-      const pct = g.target_amount > 0 ? g.current_amount / g.target_amount : 0
-      if (pct >= 0.9) {
+      if (goalPercent(g) >= 90) {
         items.push({
           id: `goal-near-${g.id}`,
           type: 'success',
           icon: '🏆',
-          title: 'Obiettivo quasi raggiunto!',
-          body: `${g.name} — ${Math.round(pct * 100)}% completato`,
+          title: isGoalReached(g) ? 'Obiettivo raggiunto!' : 'Obiettivo quasi raggiunto!',
+          body: `${g.name}: ${goalPercent(g)}% completato`,
         })
       }
     })
@@ -88,7 +90,7 @@ export function useNotifications() {
           type: 'warning',
           icon: '📊',
           title: 'Budget spese superato',
-          body: `Spese attuali superiori del ${Math.round(((kpis.ordinaryExpenses / budgetedExpenses) - 1) * 100)}% al budget`,
+          body: `${fmt(kpis.ordinaryExpenses)} di spese su ${fmt(budgetedExpenses)} pianificati (${describeChange(kpis.ordinaryExpenses, budgetedExpenses, fmt)})`,
         })
       }
     }
@@ -96,18 +98,31 @@ export function useNotifications() {
     // Saldo negativo questo mese, valutato a condizioni normali: i movimenti
     // eccezionali sono esclusi, così un acquisto straordinario non genera un
     // falso allarme. Il saldo ordinario tiene già conto, se necessario,
-    // dell'entrata media stimata quando lo stipendio non è ancora arrivato —
+    // dell'entrata tipica stimata quando lo stipendio non è ancora arrivato —
     // vedi kpis.isIncomeEstimated in useMonthlyKPIs.
     if (kpis && kpis.ordinaryBalance < 0) {
-      items.push({
-        id: 'negative-balance',
-        type: 'warning',
-        icon: '📉',
-        title: 'Saldo mensile negativo',
-        body: kpis.isIncomeEstimated
-          ? `Anche stimando un'entrata media di ${formatCurrency(kpis.projectedIncome, currency)} (nessuna entrata ancora registrata questo mese), le spese superano il saldo previsto`
-          : `Le spese superano le entrate questo mese`,
-      })
+      const ordinaryOutflow = kpis.ordinaryExpenses + kpis.ordinarySavings + kpis.ordinaryDebts
+      if (!kpis.isIncomeEstimated && !isIncomeMeaningful(kpis.ordinaryIncome, ordinaryOutflow)) {
+        // Entrate assenti o di pochi euro e nessuno storico da cui stimarle:
+        // manca un dato, non è detto che il mese sia in rosso
+        items.push({
+          id: 'missing-income',
+          type: 'info',
+          icon: '💼',
+          title: 'Entrate del mese non ancora registrate',
+          body: `Finora ${formatCurrency(kpis.ordinaryIncome, currency)}: registra lo stipendio per avere un saldo netto attendibile`,
+        })
+      } else {
+        items.push({
+          id: 'negative-balance',
+          type: 'warning',
+          icon: '📉',
+          title: 'Saldo mensile negativo',
+          body: kpis.isIncomeEstimated
+            ? `Anche stimando entrate per ${formatCurrency(kpis.projectedIncome, currency)} (finora ${formatCurrency(kpis.ordinaryIncome, currency)}), le uscite superano il saldo previsto`
+            : `Le uscite superano le entrate questo mese`,
+        })
+      }
     }
 
     return items

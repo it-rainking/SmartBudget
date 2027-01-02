@@ -2,6 +2,8 @@
 
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { invalidateTransactionQueries } from '@/lib/invalidateTransactions'
+import { fetchAllRows } from '@/lib/supabaseFetchAll'
 import { clampDayInMonth, getMonthDateRange } from '@/lib/utils'
 import { groupRecurringCandidates, CANDIDATE_MIN_MONTHS } from '@/lib/recurring/detectCandidates'
 import type { RecurringCandidateGroup } from '@/lib/recurring/detectCandidates'
@@ -128,19 +130,19 @@ async function generateOccurrencesForMonth(userId: string, month: number, year: 
       notes: t.notes,
       is_recurring: true,
       recurring_expense_id: t.id,
+      recurring_period: startDate,
     }))
 
   if (toInsert.length === 0) return 0
 
-  const { error: insertError } = await supabase.from('transactions').insert(toInsert)
-  if (insertError) {
-    // Un'altra scheda ha generato le stesse occorrenze nel frattempo e l'indice
-    // unico (migrate_hardening.sql) ha respinto il blocco: non è un errore. Le
-    // eventuali occorrenze mancanti arrivano al prossimo giro.
-    if (insertError.code === '23505') return 0
-    throw insertError
-  }
-  return toInsert.length
+  // Se un'altra scheda ha generato le stesse occorrenze nel frattempo, l'indice
+  // unico (migrate_hardening.sql) le fa saltare e si inseriscono solo le altre.
+  const { data: created, error: insertError } = await supabase
+    .from('transactions')
+    .upsert(toInsert, { onConflict: 'recurring_expense_id,recurring_period', ignoreDuplicates: true })
+    .select('id')
+  if (insertError) throw insertError
+  return created?.length ?? 0
 }
 
 // Genera le occorrenze del mese corrente per tutti i modelli attivi. Pensata
@@ -159,11 +161,7 @@ export function useEnsureCurrentMonthRecurring() {
     },
     onSuccess: (createdCount) => {
       if (createdCount > 0) {
-        queryClient.invalidateQueries({ queryKey: ['transactions'] })
-        queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-        queryClient.invalidateQueries({ queryKey: ['annual_data'] })
-        queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
-        queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
+        invalidateTransactionQueries(queryClient)
       }
     },
   })
@@ -189,20 +187,16 @@ export function useGenerateRecurringBackfill() {
     },
     onSuccess: (createdCount) => {
       if (createdCount > 0) {
-        queryClient.invalidateQueries({ queryKey: ['transactions'] })
-        queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-        queryClient.invalidateQueries({ queryKey: ['annual_data'] })
-        queryClient.invalidateQueries({ queryKey: ['installment_plans'] })
-        queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
+        invalidateTransactionQueries(queryClient)
       }
     },
   })
 }
 
-// Occorrenze di spese ricorrenti già generate (righe in `transactions` con
-// recurring_expense_id valorizzato) che cadono nel mese richiesto. Usata dal
-// box "Spese ricorrenti" della dashboard mensile, accanto al riepilogo rate
-// PayPal: stesso pattern, diversa fonte (modelli invece che piani di rate).
+// Spese ricorrenti del mese: quelle collegate a un modello e quelle segnate
+// "ricorrente" a mano. Sono le stesse che il portamonete conta come uscite
+// fisse (expenseGroup in src/lib/kakebo.ts), rate escluse perché hanno il loro
+// riquadro.
 export interface RecurringOccurrence {
   id: string
   recurringExpenseId: string | null
@@ -223,7 +217,8 @@ export function useRecurringExpensesInMonth(month: number, year: number) {
         .from('transactions')
         .select('id, amount, date, description, recurring_expense_id, category:expense_categories(icon), recurring_expense:recurring_expenses(name, is_active)')
         .eq('type', 'expense')
-        .not('recurring_expense_id', 'is', null)
+        .or('recurring_expense_id.not.is.null,is_recurring.is.true')
+        .is('installment_plan_id', null)
         .gte('date', startDate)
         .lte('date', endDate)
         .order('date', { ascending: true })
@@ -265,16 +260,19 @@ export function useDetectRecurringCandidates() {
       const { data: user } = await supabase.auth.getUser()
       if (!user.user) return []
 
-      const { data: transactions, error } = await supabase
-        .from('transactions')
-        .select('id, category_id, amount, date, description, payment_method, is_recurring, is_exceptional, installment_plan_id')
-        .eq('user_id', user.user.id)
-        .eq('type', 'expense')
-        .is('recurring_expense_id', null)
-        .order('date', { ascending: true })
-
-      if (error) throw error
-      if (!transactions || transactions.length === 0) return []
+      const userId = user.user.id
+      const transactions = await fetchAllRows((from, to) =>
+        supabase
+          .from('transactions')
+          .select('id, category_id, amount, date, description, payment_method, is_recurring, is_exceptional, installment_plan_id')
+          .eq('user_id', userId)
+          .eq('type', 'expense')
+          .is('recurring_expense_id', null)
+          .order('date', { ascending: true })
+          .order('id')
+          .range(from, to)
+      )
+      if (transactions.length === 0) return []
 
       return groupRecurringCandidates(transactions)
     },
@@ -333,8 +331,7 @@ export function useImportRecurringCandidate() {
       return created as RecurringExpense
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['recurring_expenses'] })
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
+      invalidateTransactionQueries(queryClient)
     },
   })
 }

@@ -16,7 +16,7 @@ Con una chiave assente o più corta di 32 caratteri l'API risponde sempre 401. T
 
 ## 2. Spiccioli già importati (facoltativo)
 
-Dalla v0.4.0 l'import Revolut mette i versamenti "To Robo portfolio" sotto 50 € nella categoria di risparmio "Spiccioli". Per spostare quelli già presenti segui le istruzioni in testa a `supabase/fix_spiccioli_robo.sql`: prima mostra l'elenco, poi modifica.
+Dalla v0.5.0 l'import Revolut mette i versamenti "To Robo portfolio" sotto 50 € nella categoria di risparmio "Spiccioli". Per spostare quelli già presenti segui le istruzioni in testa a `supabase/fix_spiccioli_robo.sql`: prima mostra l'elenco, poi modifica.
 
 ## 3. iPhone
 

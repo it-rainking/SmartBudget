@@ -2,7 +2,8 @@
 // righe del database. Logica pura, testata in tests/widget/.
 
 import { expenseGroup, type PlanExpense, type SpendingGroup } from '@/lib/kakebo'
-import { buildMonthlyPlan, groupsByCategory, projectMonthlyIncome, resolveMonthIncome } from '@/lib/monthlyPlan'
+import { historyCutoff, referenceIncome, resolveMonthIncome } from '@/lib/finance/monthly'
+import { buildMonthlyPlan, groupsByCategory } from '@/lib/monthlyPlan'
 import { isSpiccioliCategory } from '@/lib/spiccioli'
 import { daysBetween, getMonthDateRange } from '@/lib/utils'
 
@@ -59,10 +60,18 @@ export function buildWidgetSummary(input: WidgetInput): WidgetSummary {
   const incomes = current.filter((t) => t.type === 'income')
   const expenses = current.filter((t) => t.type === 'expense')
   const savings = current.filter((t) => t.type === 'saving')
-  const { income, estimated } = resolveMonthIncome(
-    total(incomes.filter((t) => !t.is_exceptional)),
-    total(incomes.filter((t) => t.is_exceptional)),
-    projectMonthlyIncome(input.incomeHistory),
+  const debts = total(current.filter((t) => t.type === 'debt'))
+  // Stesse regole della dashboard mensile (useMonthlyKPIs)
+  const monthKey = today.slice(0, 7)
+  const { income, isEstimated } = resolveMonthIncome(
+    {
+      ordinaryIncome: total(incomes.filter((t) => !t.is_exceptional)),
+      exceptionalIncome: total(incomes.filter((t) => t.is_exceptional)),
+      expenses: total(expenses),
+      savings: total(savings),
+      debts,
+    },
+    { reference: referenceIncome(input.incomeHistory, historyCutoff(monthKey, today)), month: monthKey, today },
   )
 
   const plan = buildMonthlyPlan({
@@ -71,7 +80,7 @@ export function buildWidgetSummary(input: WidgetInput): WidgetSummary {
     today,
     income,
     savings: total(savings),
-    debts: total(current.filter((t) => t.type === 'debt')),
+    debts,
     expenses,
     categories: input.expenseCategories,
     recurringModels: input.recurringModels,
@@ -99,7 +108,7 @@ export function buildWidgetSummary(input: WidgetInput): WidgetSummary {
       : stale
         ? { kind: 'remaining', amount: plan.remaining }
         : { kind: 'perDay', amount: plan.perDayLeft },
-    incomeEstimated: estimated,
+    incomeEstimated: isEstimated,
     week: { startDay: week.startDay, endDay: week.endDay, spent: week.spent, target: week.target },
     spent: round2(total(expenses)),
     spiccioli: spiccioliRows.length > 0 ? round2(total(spiccioliRows)) : null,

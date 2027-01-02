@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { incomeHistoryStart, projectMonthlyIncome, resolveMonthIncome, trimmedAverage } from '@/lib/monthlyPlan'
+import { incomeHistoryStart } from '@/lib/monthlyPlan'
 import { buildWidgetSummary, type WidgetInput, type WidgetTx } from '@/lib/widget/summary'
 
 const tx = (o: Partial<WidgetTx>): WidgetTx => ({
@@ -97,17 +97,15 @@ describe('buildWidgetSummary', () => {
 })
 
 describe('entrate attese', () => {
-  it('stima solo senza entrate ordinarie; le eccezionali si sommano sempre', () => {
-    expect(resolveMonthIncome(0, 100, 2000)).toEqual({ income: 2100, estimated: true })
-    expect(resolveMonthIncome(1800, 100, 2000)).toEqual({ income: 1900, estimated: false })
-    expect(resolveMonthIncome(0, 100, 0)).toEqual({ income: 100, estimated: false })
-  })
-
-  it('media dei totali mensili senza outlier', () => {
-    expect(trimmedAverage([])).toBe(0)
-    expect(trimmedAverage([10, 20])).toBe(15)
-    expect(trimmedAverage([100, 100, 100, 100, 1000])).toBe(100)
-    expect(projectMonthlyIncome([{ date: '2026-01-05', amount: 500 }, { date: '2026-01-25', amount: 500 }, { date: '2026-02-25', amount: 2000 }])).toBe(1500)
+  // Le regole sono testate in tests/finance: qui si controlla che il widget le usi
+  it('pochi centesimi di interessi non sostituiscono lo stipendio atteso', () => {
+    const s = buildWidgetSummary(base({
+      transactions: [tx({ type: 'income', amount: 0.62, date: '2026-12-01' }), tx({ amount: 100 })],
+      incomeHistory: [{ date: '2026-10-27', amount: 2000 }, { date: '2026-11-27', amount: 2000 }],
+      recurringModels: [],
+    }))
+    // (2000 − 100) / 5 giorni
+    expect(s).toMatchObject({ incomeEstimated: true, headline: { kind: 'perDay', amount: 380 } })
   })
 
   it('storico: 12 mesi prima, anche a cavallo d\'anno', () => {

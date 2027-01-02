@@ -5,30 +5,41 @@ import { parseChartResponse } from '@/lib/prices/yahooChart'
 import type { PriceProvider } from '@/lib/prices/types'
 
 describe('parseSheetQuotes', () => {
-  it('scarta le righe con cella #N/A', () => {
-    const rows = [
-      ['BIT:VWCE', '95.32', '95.10', '0.23', 'EUR'],
+  it('scarta le righe con cella #N/A o senza prezzo', () => {
+    const quotes = parseSheetQuotes([
+      ['BIT:VWCE', 95.32, 95.1, 0.23, 'EUR'],
       ['BIT:UNKNOWN', '#N/A', '#N/A', '#N/A', 'EUR'],
-    ]
-    const quotes = parseSheetQuotes(rows)
+      ['BIT:VUOTO', ''],
+      ['BIT:ZERO', 0, 0, 0, 'EUR'],
+    ])
     expect(quotes.get('BIT:VWCE')).toEqual({ price: 95.32, changePct: 0.23, currency: 'EUR' })
-    expect(quotes.has('BIT:UNKNOWN')).toBe(false)
+    expect([...quotes.keys()]).toEqual(['BIT:VWCE'])
+  })
+
+  it('tiene una variazione pari a zero e ignora variazione e valuta in errore', () => {
+    const quotes = parseSheetQuotes([
+      ['A', 10, 10, 0, 'USD'],
+      ['B', 10, 10, '#N/A', '#N/A'],
+    ])
+    expect(quotes.get('A')).toEqual({ price: 10, changePct: 0, currency: 'USD' })
+    expect(quotes.get('B')).toEqual({ price: 10, changePct: null, currency: null })
   })
 })
 
 describe('isSheetStale', () => {
-  it('considera stantio un foglio senza timestamp', () => {
-    expect(isSheetStale(undefined)).toBe(true)
+  // Seriale di Google Sheets per un'ora locale: 46023 = 1 gennaio 2026
+  const serial = (hour: number) => 46023 + hour / 24
+  const now = new Date('2026-01-01T14:00:00Z') // le 15 a Roma
+
+  it('considera stantio un foglio senza timestamp o con testo', () => {
+    expect(isSheetStale(undefined, 'Europe/Rome', now)).toBe(true)
+    expect(isSheetStale('#N/A', 'Europe/Rome', now)).toBe(true)
   })
 
-  it('considera stantio un timestamp più vecchio di 2 ore', () => {
-    const old = new Date(Date.now() - 3 * 60 * 60 * 1000).toISOString()
-    expect(isSheetStale(old)).toBe(true)
-  })
-
-  it('considera fresco un timestamp recente', () => {
-    const recent = new Date(Date.now() - 5 * 60 * 1000).toISOString()
-    expect(isSheetStale(recent)).toBe(false)
+  it('confronta nell\'ora locale del foglio', () => {
+    expect(isSheetStale(serial(14), 'Europe/Rome', now)).toBe(false)
+    expect(isSheetStale(serial(12.5), 'Europe/Rome', now)).toBe(true)
+    expect(isSheetStale(serial(12.5), 'UTC', now)).toBe(false)
   })
 })
 
@@ -91,12 +102,12 @@ describe('parseChartResponse', () => {
     expect(parseChartResponse(chartJson({ regularMarketPrice: 50, chartPreviousClose: 0 }))).toEqual({
       price: 50,
       changePct: null,
-      currency: 'EUR',
+      currency: null,
     })
   })
 
-  it('usa EUR quando la valuta manca', () => {
-    expect(parseChartResponse(chartJson({ regularMarketPrice: 50 }))?.currency).toBe('EUR')
+  it('lascia null la valuta che la fonte non dice: la decide chi conosce la posizione', () => {
+    expect(parseChartResponse(chartJson({ regularMarketPrice: 50 }))?.currency).toBeNull()
   })
 
   it('ritorna null su risposte senza prezzo utilizzabile', () => {

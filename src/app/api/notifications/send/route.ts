@@ -1,6 +1,4 @@
 import { createClient } from '@supabase/supabase-js'
-import { createServerClient } from '@supabase/ssr'
-import { cookies } from 'next/headers'
 import { NextResponse } from 'next/server'
 import { secretsMatch } from '@/lib/security'
 
@@ -15,11 +13,15 @@ function escapeHtml(str: string): string {
 
 // POST /api/notifications/send
 // Invia una notifica (email via Resend e/o Telegram) in base alle preferenze utente.
-// Endpoint server-side: usa la service role key, mai esposta al client.
+// Solo chiamate interne con CRON_SECRET (/process e /test): con la sessione di un
+// utente si potrebbe spedire testo libero a un indirizzo qualsiasi.
+// 502 se almeno un canale abilitato non ha consegnato.
 export async function POST(req: Request) {
   const authHeader = req.headers.get('authorization')
   const cronSecret = process.env.CRON_SECRET
-  const isServerCall = cronSecret != null && !!authHeader && secretsMatch(authHeader, `Bearer ${cronSecret}`)
+  if (!cronSecret || !authHeader || !secretsMatch(authHeader, `Bearer ${cronSecret}`)) {
+    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
+  }
 
   let body: { user_id?: string; title?: string; message?: string }
   try {
@@ -34,23 +36,6 @@ export async function POST(req: Request) {
   }
   if (title.length > 255 || message.length > 1000) {
     return NextResponse.json({ error: 'Fields too long' }, { status: 400 })
-  }
-
-  if (!isServerCall) {
-    // Verifica sessione SSR e che l'utente corrisponda al user_id nel body
-    const cookieStore = await cookies()
-    const authClient = createServerClient(
-      process.env.NEXT_PUBLIC_SUPABASE_URL!,
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
-      { cookies: { getAll: () => cookieStore.getAll(), setAll: () => {} } }
-    )
-    const { data: { user: authUser } } = await authClient.auth.getUser()
-    if (!authUser) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 })
-    }
-    if (authUser.id !== user_id) {
-      return NextResponse.json({ error: 'Forbidden' }, { status: 403 })
-    }
   }
 
   const supabase = createClient(
@@ -69,7 +54,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Settings not found' }, { status: 404 })
   }
 
-  const results: Record<string, unknown> = {}
+  const results: Record<string, { ok: boolean; status?: number; error?: string }> = {}
 
   // Invio email se abilitato e indirizzo configurato
   if (settings?.notify_email && settings?.notification_email) {
@@ -80,6 +65,10 @@ export async function POST(req: Request) {
     results.telegram = await sendTelegram(settings.telegram_chat_id, title, message)
   }
 
+  const failed = Object.keys(results).filter((channel) => !results[channel].ok)
+  if (failed.length > 0) {
+    return NextResponse.json({ ok: false, error: `Invio non riuscito: ${failed.join(', ')}`, results }, { status: 502 })
+  }
   return NextResponse.json({ ok: true, results })
 }
 
@@ -101,14 +90,14 @@ async function sendEmail(to: string, subject: string, text: string) {
     })
     return { status: res.status, ok: res.ok }
   } catch (err) {
-    return { error: err instanceof Error ? err.message : 'Email send failed' }
+    return { ok: false, error: err instanceof Error ? err.message : 'Email send failed' }
   }
 }
 
 // Invio messaggio tramite Telegram Bot API — senza parse_mode per evitare markdown injection
 async function sendTelegram(chat_id: string, title: string, text: string) {
   if (!process.env.TELEGRAM_BOT_TOKEN) {
-    return { error: 'TELEGRAM_BOT_TOKEN not configured' }
+    return { ok: false, error: 'TELEGRAM_BOT_TOKEN not configured' }
   }
   try {
     const res = await fetch(
@@ -128,6 +117,6 @@ async function sendTelegram(chat_id: string, title: string, text: string) {
     }
     return { status: res.status, ok: true }
   } catch (err) {
-    return { error: err instanceof Error ? err.message : 'Telegram send failed' }
+    return { ok: false, error: err instanceof Error ? err.message : 'Telegram send failed' }
   }
 }

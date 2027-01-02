@@ -2,6 +2,7 @@
 
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
+import { invalidateTransactionQueries } from '@/lib/invalidateTransactions'
 import { SPICCIOLI_CATEGORY_NAME } from '@/lib/spiccioli'
 import { addDays } from '@/lib/utils'
 import {
@@ -177,10 +178,9 @@ export function useImportStatement() {
 
       return { inserted, replaced, alreadyPresent: rows.length - inserted, uncategorized }
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-      queryClient.invalidateQueries({ queryKey: ['annual_data'] })
+    // Anche dopo un errore: i blocchi già inseriti restano nel database
+    onSettled: () => {
+      invalidateTransactionQueries(queryClient)
       queryClient.invalidateQueries({ queryKey: ['income_categories'] })
       queryClient.invalidateQueries({ queryKey: ['expense_categories'] })
       queryClient.invalidateQueries({ queryKey: ['saving_categories'] })
@@ -215,9 +215,7 @@ export function useAssignImportedCategory() {
       return updated
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['transactions'] })
-      queryClient.invalidateQueries({ queryKey: ['monthly_kpis'] })
-      queryClient.invalidateQueries({ queryKey: ['annual_data'] })
+      invalidateTransactionQueries(queryClient)
     },
   })
 }

@@ -3,6 +3,9 @@
 // formula ogni fatto con i numeri già calcolati; il modello li ordina, li
 // spiega e propone un'azione, senza dover "scoprire" nulla da solo.
 
+import {
+  comparisonDay, describeChange, historyCutoff, isIncomeMeaningful, referenceIncome, resolveMonthIncome, type DatedAmount,
+} from '@/lib/finance/monthly'
 import { computeSpendingPlan, type PlanExpense, type SpendingGroup } from '@/lib/kakebo'
 
 export interface AiTx extends PlanExpense {
@@ -34,6 +37,8 @@ export interface FactsInput {
   txs: AiTx[]
   categories: AiCategory[]
   recurring: AiRecurringModel[]
+  /** Entrate ordinarie degli ultimi 12 mesi, le stesse usate dalla dashboard */
+  incomeHistory: DatedAmount[]
 }
 
 export type FactKind =
@@ -64,6 +69,8 @@ export interface FactsContext {
   /** Mesi precedenti con dati usati come termine di confronto */
   baselineMonths: number
   incomeEstimated: boolean
+  /** Entrate assenti o trascurabili e nessuna stima possibile: il budget non è calcolabile */
+  incomeMissing: boolean
 }
 
 export interface FactsResult {
@@ -105,8 +112,6 @@ export function makeFormatter(currency: string) {
   return (n: number) => (Math.abs(n) >= 100 ? f0.format(n) : f2.format(n))
 }
 
-const pctText = (p: number) => `${p > 0 ? '+' : ''}${Math.round(p * 100)}%`
-
 export function buildFacts(input: FactsInput): FactsResult {
   const { month, year, today, categories, recurring } = input
   const fmt = makeFormatter(input.currency)
@@ -134,6 +139,7 @@ export function buildFacts(input: FactsInput): FactsResult {
     isCurrentMonth: relation === 'current',
     baselineMonths: baselineKeys.length,
     incomeEstimated: false,
+    incomeMissing: false,
   }
   if (relation === 'future' || cur.length === 0) return { facts: [], context }
 
@@ -152,6 +158,12 @@ export function buildFacts(input: FactsInput): FactsResult {
   )
   const pendingFixed = relation === 'past' ? 0 : sum(pendingModels.map((m) => Number(m.amount)))
 
+  // Spese ordinarie già registrate con data futura: le fisse si aggiungono alla
+  // proiezione, le variabili ne sono il minimo (la proiezione le comprende già)
+  const scheduled = cur.filter((t) => isOrdinaryExpense(t) && dayOf(t.date) > elapsed)
+  const scheduledFixed = sum(scheduled.filter(isFixed).map((t) => Number(t.amount)))
+  const scheduledVariable = sum(scheduled.filter((t) => !isFixed(t)).map((t) => Number(t.amount)))
+
   // --- Ritmo di spesa e proiezione a fine mese -----------------------------
   const baseFull = mean(
     baselineKeys.map((k) => sum((byMonth[k] ?? []).filter(isOrdinaryExpense).map((t) => Number(t.amount)))),
@@ -161,16 +173,16 @@ export function buildFacts(input: FactsInput): FactsResult {
     const variableSoFar = sum(curToDate.filter((t) => !isFixed(t)).map((t) => Number(t.amount)))
     const projected = relation === 'past'
       ? curSpent
-      : curSpent + pendingFixed + variableSoFar * (daysLeft / elapsed)
+      : curSpent + pendingFixed + scheduledFixed + Math.max(variableSoFar * (daysLeft / elapsed), scheduledVariable)
     const delta = projected - baseFull
-    const pct = delta / baseFull
+    const change = describeChange(projected, baseFull, fmt)
     facts.push({
       kind: 'pace',
       score: Math.max(1, Math.abs(delta)),
       positive: delta <= 0,
       text: relation === 'past'
-        ? `Il mese si è chiuso con ${fmt(curSpent)} di spese ordinarie, contro una media di ${fmt(baseFull)} nei ${baselineKeys.length} mesi precedenti (${pctText(pct)}).`
-        : `Al giorno ${elapsed} di ${dim} hai speso ${fmt(curSpent)} di spese ordinarie. Con questo ritmo il mese chiuderebbe a circa ${fmt(projected)}, contro una media di ${fmt(baseFull)} nei ${baselineKeys.length} mesi precedenti (${pctText(pct)}).`,
+        ? `Il mese si è chiuso con ${fmt(curSpent)} di spese ordinarie, contro una media di ${fmt(baseFull)} nei ${baselineKeys.length} mesi precedenti (${change}).`
+        : `Al giorno ${elapsed} di ${dim} hai speso ${fmt(curSpent)} di spese ordinarie. Con questo ritmo il mese chiuderebbe a circa ${fmt(projected)}, contro una media di ${fmt(baseFull)} nei ${baselineKeys.length} mesi precedenti (${change}).`,
     })
   }
 
@@ -185,7 +197,7 @@ export function buildFacts(input: FactsInput): FactsResult {
       return out
     }
     const curByCat = toDateByCat(cur, elapsed)
-    const baseByCat = baselineKeys.map((k) => toDateByCat(byMonth[k] ?? [], elapsed))
+    const baseByCat = baselineKeys.map((k) => toDateByCat(byMonth[k] ?? [], comparisonDay(elapsed, dim)))
     const catIds = new Set([...Object.keys(curByCat), ...baseByCat.flatMap((b) => Object.keys(b))])
 
     for (const id of catIds) {
@@ -206,7 +218,7 @@ export function buildFacts(input: FactsInput): FactsResult {
           positive: false,
           text: b === 0
             ? `"${name}": ${fmt(s)} nel mese, categoria senza spese allo stesso giorno nei mesi precedenti.${driver}`
-            : `"${name}": ${fmt(s)} finora contro una media di ${fmt(b)} allo stesso giorno (${pctText(diff / b)}, ${fmt(diff)} in più).${driver}`,
+            : `"${name}": ${fmt(s)} finora contro una media di ${fmt(b)} allo stesso giorno (${describeChange(s, b, fmt)}, ${fmt(diff)} in più).${driver}`,
         })
       } else if ((relation === 'past' || elapsed >= 15) && b - s >= 50 && s <= b * 0.6) {
         facts.push({
@@ -268,21 +280,31 @@ export function buildFacts(input: FactsInput): FactsResult {
 
   // --- Budget variabile (portamonete Kakebo) --------------------------------
   {
-    const curIncome = sum(cur.filter((t) => t.type === 'income' && !t.is_exceptional).map((t) => Number(t.amount)))
-    const baseIncome = mean(
-      baselineKeys.map((k) => sum((byMonth[k] ?? []).filter((t) => t.type === 'income' && !t.is_exceptional).map((t) => Number(t.amount)))),
+    // Stesse entrate e stessa formula del portamonete in dashboard
+    const total = (pick: (t: AiTx) => boolean) => sum(cur.filter(pick).map((t) => Number(t.amount)))
+    const savings = total((t) => t.type === 'saving')
+    const debts = total((t) => t.type === 'debt')
+    const resolved = resolveMonthIncome(
+      {
+        ordinaryIncome: total((t) => t.type === 'income' && !t.is_exceptional),
+        exceptionalIncome: total((t) => t.type === 'income' && t.is_exceptional),
+        expenses: total((t) => t.type === 'expense'),
+        savings,
+        debts,
+      },
+      { reference: referenceIncome(input.incomeHistory, historyCutoff(curKey, today)), month: curKey, today },
     )
-    const income = curIncome > 0 ? curIncome : baseIncome
-    context.incomeEstimated = curIncome === 0 && baseIncome > 0
-    if (income > 0 && relation === 'current') {
+    context.incomeEstimated = resolved.isEstimated
+    context.incomeMissing = !isIncomeMeaningful(resolved.income, resolved.outflow)
+    if (!context.incomeMissing && relation === 'current') {
       const groupByCategory: Record<string, SpendingGroup | null> = {}
       for (const c of categories) groupByCategory[c.id] = c.spending_group
       const plan = computeSpendingPlan({
         month,
         year,
-        income,
-        savings: sum(cur.filter((t) => t.type === 'saving').map((t) => Number(t.amount))),
-        debts: sum(cur.filter((t) => t.type === 'debt').map((t) => Number(t.amount))),
+        income: resolved.income,
+        savings,
+        debts,
         expenses: cur.filter((t) => t.type === 'expense'),
         groupByCategory,
         plannedFixed: pendingModels.map((m) => ({ amount: Number(m.amount) })),
@@ -294,8 +316,8 @@ export function buildFacts(input: FactsInput): FactsResult {
         score: negative ? 300 + Math.abs(plan.remaining) : 40,
         positive: !negative,
         text:
-          `Budget per le spese variabili del mese (entrate${context.incomeEstimated ? ' stimate sulla media' : ''} − uscite fisse − risparmi): ${fmt(plan.variableBudget)}. ` +
-          `Speso finora ${fmt(plan.variableSpent)}, ${negative ? `sforato di ${fmt(-plan.remaining)}` : `residuo ${fmt(plan.remaining)}`}` +
+          `Budget per le spese variabili del mese (entrate${context.incomeEstimated ? ' stimate' : ''} − uscite fisse − risparmi − debiti): ${fmt(plan.variableBudget)}. ` +
+          `Spese variabili registrate ${fmt(plan.variableSpent)}, ${negative ? `sforato di ${fmt(-plan.remaining)}` : `residuo ${fmt(plan.remaining)}`}` +
           (plan.daysLeft > 0 && !negative ? `, cioè ${fmt(plan.perDayLeft)} al giorno per i ${plan.daysLeft} giorni rimasti.` : '.'),
       })
     }

@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
+import { LoadError } from '@/components/ui'
 import { useSettings, useCompleteOnboarding } from '@/hooks/useSettings'
 
 const CURRENCIES = [
@@ -19,7 +20,7 @@ const DEFAULT_CATEGORIES = {
 
 export default function OnboardingPage() {
   const router = useRouter()
-  const { data: settings, isLoading } = useSettings()
+  const { data: settings, isLoading, refetch } = useSettings()
   const completeOnboarding = useCompleteOnboarding()
 
   const [step, setStep] = useState(1)
@@ -50,6 +51,22 @@ export default function OnboardingPage() {
     return (
       <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-emerald-50 to-teal-100 dark:from-zinc-900 dark:to-zinc-800">
         <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-emerald-500" />
+      </div>
+    )
+  }
+
+  // Non sapendo se l'onboarding è già stato fatto, non lo si propone: rifarlo
+  // sovrascriverebbe il saldo iniziale
+  if (settings === undefined) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-emerald-50 to-teal-100 dark:from-zinc-900 dark:to-zinc-800 p-4">
+        <div className="w-full max-w-lg">
+          <LoadError
+            title="Non riesco a caricare il tuo profilo"
+            description="Controlla la connessione e riprova."
+            onRetry={() => refetch()}
+          />
+        </div>
       </div>
     )
   }
